@@ -30,6 +30,19 @@ function toast(msg, bad) {
   t.textContent = msg; t.className = bad ? 'err' : ''; t.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), bad ? 7000 : 2500);
 }
+// ask shows the app's own yes/no dialog (the browser's confirm() can be suppressed, and looks foreign).
+function ask(text, ok = 'Delete') {
+  return new Promise((done) => {
+    const close = (v) => { document.removeEventListener('keydown', key); box.remove(); done(v); };
+    const key = (e) => { if (e.key === 'Escape') close(false); };
+    const yes = h('button', { class: 'btn bad', onclick: () => close(true) }, ok);
+    const box = h('div', { class: 'modal', onclick: (e) => { if (e.target === box) close(false); } },
+      h('div', { class: 'sheet', role: 'alertdialog', 'aria-modal': 'true' }, h('p', {}, text),
+        h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => close(false) }, 'Cancel'), yes)));
+    document.addEventListener('keydown', key);
+    document.body.append(box); yes.focus();
+  });
+}
 const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
 
 const ICONS = {
@@ -265,7 +278,7 @@ async function viewTake(view, id) {
         h('div', { class: 'row', style: 'margin-top:16px' },
           !t.post && h('button', { class: 'btn fit', onclick: guard(async () => { await api('POST', `/api/takes/${id}/again`, { count: 4 }); toast('4 more takes queued'); go('library'); }) }, '4 more takes of this'),
           h('button', { class: 'btn fit', onclick: () => { Object.assign(draft, { scene: t.scene, cast: t.cast.map((r) => ({ character: r.character, outfit: r.outfit || 0, voice: r.voice || 0 })) }); saveDraft(); go('create'); } }, 'Change the scene'),
-          h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!confirm('Delete this take and its video?')) return; await api('DELETE', '/api/takes/' + id); go('library', 0, true); }) }, 'Delete')))));
+          h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!await ask('Delete this take and its video?')) return; await api('DELETE', '/api/takes/' + id); go('library', 0, true); }) }, 'Delete')))));
   if (t.compare) {
     const r = await api('GET', '/api/takes?compare=' + encodeURIComponent(t.compare));
     const pair = r.takes.reverse();
@@ -350,7 +363,7 @@ function viewCastItem(view, id) {
         file, h('button', { class: 'add' + (audio ? ' wide' : ''), onclick: () => file.click() }, audio ? '+ Audio clip' : '+ Picture')),
       h('div', { class: 'row', style: 'margin-top:18px' },
         h('button', { class: 'btn fit', onclick: () => { filter.item = it.id; filter.q = ''; filter.show = ''; saveFilter(); go('library'); } }, 'Takes with this'),
-        h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!confirm(`Delete ${it.name} and its files? Takes made with it stay.`)) return; await api('DELETE', '/api/items/' + it.id); go('cast', 0, true); }) }, 'Delete'))));
+        h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!await ask(`Delete ${it.name} and its files? Takes made with it stay.`)) return; await api('DELETE', '/api/items/' + it.id); go('cast', 0, true); }) }, 'Delete'))));
 }
 
 // ---------- Playbook ----------
@@ -363,7 +376,7 @@ async function viewPlaybook(view) {
     ...notes.map((n) => h('div', { class: 'panel' },
       h('div', { class: 'row', style: 'align-items:center' }, h('strong', { style: 'flex-grow:5; font-size:16px' }, n.title),
         h('label', { class: 'fit', style: 'margin:0' }, h('input', { type: 'checkbox', checked: n.enabled, onchange: guard(async (e) => { await api('POST', '/api/notes', { ...n, enabled: e.target.checked }); }) }), ' in use'),
-        h('button', { class: 'btn bad small fit', onclick: guard(async () => { if (!confirm('Delete this entry?')) return; await api('DELETE', '/api/notes/' + n.id); go('playbook'); }) }, 'Delete')),
+        h('button', { class: 'btn bad small fit', onclick: guard(async () => { if (!await ask('Delete this entry?')) return; await api('DELETE', '/api/notes/' + n.id); go('playbook'); }) }, 'Delete')),
       h('pre', { class: 'prompt' }, n.body), h('div', { class: 'dim' }, n.created.slice(0, 10) + (n.tags ? ' · ' + n.tags : '')))));
 }
 
@@ -385,7 +398,7 @@ async function viewSettings(view) {
       h('div', { class: 'row', style: 'align-items:center' }, h('label', { style: 'margin:22px 0 0' }, h('input', { type: 'checkbox', checked: s.sparse, onchange: (e) => (s.sparse = e.target.checked) }), ' Sparse attention (faster on long clips)'), field('Sparseness (tau)', 'tau', 'number', { step: 0.05 })),
       h('div', { class: 'row', style: 'margin-top:14px' },
         h('button', { class: 'btn main fit', onclick: guard(async () => { await api('POST', '/api/presets', { id: p.id, name: name.value, settings: s }); toast('Saved'); go('settings'); }) }, p.id ? 'Save' : 'Add preset'),
-        p.id ? h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!confirm('Delete this preset?')) return; await api('DELETE', '/api/presets/' + p.id); go('settings'); }) }, 'Delete') : null));
+        p.id ? h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!await ask('Delete this preset?')) return; await api('DELETE', '/api/presets/' + p.id); go('settings'); }) }, 'Delete') : null));
   };
   const template = state.presets[0]?.settings || { checkpoint: models.checkpoints[0] || '', lora: '', steps: 8, sampler: 'res_multistep', scheduler: 'simple', width: 768, height: 1024, seconds: 5, sparse: true, tau: 1.3, ref_size: 'match' };
   view.append(head('Settings', 'Presets decide model, size, length and speed of a take.'), ...state.presets.map(form), form({ id: 0, name: '', settings: template }));

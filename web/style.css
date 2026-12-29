@@ -165,6 +165,13 @@ details.panel[open] > summary::after { transform:rotate(90deg); }
 details.panel > summary b { font-size:15px; }
 details.panel[open] > summary { margin-bottom:8px; }
 
+.modal { position:fixed; inset:0; z-index:20; display:grid; place-items:center; padding:20px; background:#05060999; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); animation:fade .15s ease-out; }
+.sheet { width:min(400px, 100%); background:var(--raised); border:1px solid var(--line2); border-radius:18px; padding:22px; box-shadow:0 30px 80px #000c; animation:rise .18s ease-out; }
+.sheet p { margin:0 0 18px; font-size:16px; line-height:1.45; }
+.sheet .actions { margin:0; }
+.sheet .btn { padding:11px 14px; }
+.sheet .btn.bad { background:var(--bad); border-color:var(--bad); color:#fff; font-weight:650; }
+@keyframes fade { from { opacity:0; } }
 #toast { position:fixed; bottom:calc(24px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); background:var(--text); color:#111; font-weight:550; padding:10px 18px; border-radius:99px; z-index:9; max-width:90vw; box-shadow:0 12px 30px #000a; animation:rise .2s ease-out; }
 #toast.err { background:var(--bad); color:#fff; border-radius:14px; }
 
