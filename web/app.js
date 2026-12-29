@@ -12,7 +12,7 @@ function h(tag, attrs, ...kids) {
     else if (k === 'checked' || k === 'selected' || k === 'disabled' || k === 'hidden') e[k] = !!v;
     else e.setAttribute(k, v);
   }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) e.append(kid.nodeType ? kid : String(kid));
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) e.append(kid.nodeType ? kid : String(kid));
   return e;
 }
 async function api(method, path, body) {
@@ -101,7 +101,7 @@ async function viewCreate(view) {
       castBox,
       byKind('character').length
         ? h('button', { class: 'btn small', style: 'margin-top:10px', onclick: () => { draft.cast.push({ character: byKind('character')[0].id, outfit: 0, voice: 0 }); drawCast(); rebuild(); } }, '+ Add a person')
-        : h('div', { class: 'dim' }, 'No characters yet. Add one under Cast, or write a scene without references.'),
+        : h('div', { class: 'dim' }, 'No characters yet. Reference pictures and voices are uploaded under ', h('a', { href: '#', style: 'color:var(--accent)', onclick: (e) => { e.preventDefault(); go('cast'); } }, 'Cast'), '. You can also write a scene without references.'),
       h('label', {}, 'Scene: where it is, who holds the camera, what happens second by second, what is said, what it sounds like'),
       h('textarea', { value: draft.scene, oninput: (e) => { draft.scene = e.target.value; rebuild(); } }),
       h('label', {}, 'Prompt as the model gets it'), preview, info),
@@ -220,7 +220,9 @@ async function viewCast(view) {
           audio ? h('audio', { src: '/media/refs/' + a.file, controls: '' }) : h('img', { src: '/media/refs/' + a.file, loading: 'lazy' }),
           h('button', { title: 'Remove', onclick: guard(async () => { await api('DELETE', '/api/assets/' + a.id); go('cast'); }) }, '×'))),
           file, h('button', { class: 'btn small', onclick: () => file.click() }, audio ? '+ Audio' : '+ Pictures')));
-    }), h('div', { class: 'row' }, name, h('button', { class: 'btn fit', onclick: guard(async () => { await api('POST', '/api/items', { kind, name: name.value }); go('cast'); }) }, 'Add')));
+    }), h('div', { class: 'panel' },
+      h('div', { class: 'dim' }, audio ? 'New voice: name it, then add an audio clip of it.' : `New ${kind}: name it, then add its reference pictures.`),
+      h('div', { class: 'row', style: 'margin-top:8px' }, name, h('button', { class: 'btn main fit', onclick: guard(async () => { await api('POST', '/api/items', { kind, name: name.value }); go('cast'); }) }, audio ? 'Add, then upload audio' : 'Add, then upload pictures'))));
   }
 }
 
