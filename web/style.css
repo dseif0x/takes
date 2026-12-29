@@ -132,6 +132,17 @@ pre.prompt:empty::before { content:"The prompt appears here as you write."; colo
 .pair video { width:100%; border-radius:12px; background:#000; }
 
 /* cast */
+.tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(132px, 1fr)); gap:10px; }
+.tile { border-radius:13px; }
+.tile .meta { padding:26px 9px 8px; font-size:12.5px; }
+.voices { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:8px; }
+.voice { display:flex; align-items:center; gap:12px; padding:8px 12px 8px 8px; border:1px solid var(--line); border-radius:13px; background:var(--panel); cursor:pointer; transition:border-color .15s; }
+.voice:hover { border-color:#ffb84d80; }
+.voice .who { flex:1; min-width:0; }
+.voice .who b, .voice .who span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.voice .who span { color:var(--dim); font-size:12.5px; }
+.play { flex:none; width:40px; height:40px; padding:0; border-radius:50%; font-size:13px; color:var(--accent); }
+.thumbs.big .thumb img, .thumbs.big .add:not(.wide) { width:108px; height:144px; }
 .people { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:14px; margin-bottom:8px; }
 .people .panel { margin:0; }
 .thumbs { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; align-items:center; }
@@ -170,6 +181,8 @@ details.panel[open] > summary { margin-bottom:8px; }
   #toast { bottom:calc(90px + env(safe-area-inset-bottom)); }
   .grid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
   .people { grid-template-columns:1fr; }
+  .tiles { grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
+  .voices { grid-template-columns:1fr; }
   .person { align-items:start; }
   .person .picks { grid-template-columns:1fr; }
   .tools { grid-template-columns:1fr; }

@@ -76,13 +76,35 @@ function showStatus() {
 
 const tabs = { create: ['New', viewCreate], library: ['Library', viewLibrary], cast: ['Cast', viewCast], playbook: ['Playbook', viewPlaybook], settings: ['Settings', viewSettings] };
 let current = 'create', pollTimer;
-function go(name, arg) {
+// Every page has an address (#/library/7), so the browser's back and forward work inside the app.
+const scrolls = {};
+let shown = '', pushed = false;
+function route() {
+  const [n, a] = location.hash.replace(/^#\/?/, '').split('/');
+  return tabs[n] ? [n, +a || undefined] : null;
+}
+window.addEventListener('scroll', () => { if (location.hash === shown) scrolls[shown] = window.scrollY; }, { passive: true });
+async function render() {
+  const [name, arg] = route() || ['create'];
+  const fresh = pushed; pushed = false;
   current = name; clearInterval(pollTimer); localStorage.setItem('takes.tab', name);
   $('#tabs').replaceChildren(...Object.entries(tabs).map(([k, [label]]) => h('button', { class: k === name ? 'on' : '', onclick: () => go(k) }, icon(k), label)));
   const view = h('main', { id: 'view' });
-  $('#view').replaceWith(view); window.scrollTo(0, 0);
-  guard(tabs[name][1])(view, arg);
+  $('#view').replaceWith(view);
+  shown = location.hash;
+  if (fresh) { scrolls[shown] = 0; window.scrollTo(0, 0); }
+  await guard(tabs[name][1])(view, arg);
+  // coming back (or redrawing the same page) returns to where you were
+  if (!fresh && location.hash === shown) window.scrollTo(0, scrolls[shown] || 0);
 }
+// go opens a page; replace swaps the current history entry (after deleting what it showed).
+function go(name, arg, replace) {
+  const to = '#/' + name + (arg ? '/' + arg : '');
+  if (location.hash === to) return render();
+  pushed = true;
+  if (replace) location.replace(to); else location.hash = to;
+}
+window.addEventListener('hashchange', render);
 
 // ---------- New scene ----------
 function settingsText(s) {
@@ -169,19 +191,19 @@ async function viewLibrary(view, id) {
   const grid = h('div', { class: 'grid' });
   const more = h('div', { style: 'margin-top:16px' });
   const total = h('span', {});
-  let shown = 0;
+  let count = 0;
   const load = guard(async (reset) => {
-    if (reset) { shown = 0; saveFilter(); }
-    const p = new URLSearchParams({ q: filter.q, limit: 60, offset: shown });
+    if (reset) { count = 0; saveFilter(); }
+    const p = new URLSearchParams({ q: filter.q, limit: 60, offset: count });
     if (filter.item) p.set('item', filter.item);
     if (filter.show === 'keep') p.set('rating', 1); else if (filter.show === 'open') p.set('rating', 0); else if (filter.show) p.set('status', filter.show);
     const r = await api('GET', '/api/takes?' + p);
     state.counts = r.counts; showStatus();
     if (reset) grid.replaceChildren();
     grid.append(...r.takes.map(takeCard));
-    shown += r.takes.length;
+    count += r.takes.length;
     more.replaceChildren(r.takes.length === 60 ? h('button', { class: 'btn', onclick: () => load(false) }, 'Show more')
-      : (shown ? '' : h('div', { class: 'empty' }, icon('film'), h('b', {}, 'Nothing here yet'), filter.q || filter.item || filter.show ? 'No take matches this.' : ['Queue the first one under ', link('New', () => go('create')), '.'])));
+      : (count ? '' : h('div', { class: 'empty' }, icon('film'), h('b', {}, 'Nothing here yet'), filter.q || filter.item || filter.show ? 'No take matches this.' : ['Queue the first one under ', link('New', () => go('create')), '.'])));
   });
   const chips = h('div', { class: 'chips' });
   const drawChips = () => chips.replaceChildren(...[['', 'All'], ['keep', '★ Keepers'], ['open', 'Not rejected'], ['queued', 'Waiting'], ['failed', 'Failed']].map(([v, l]) =>
@@ -243,7 +265,7 @@ async function viewTake(view, id) {
         h('div', { class: 'row', style: 'margin-top:16px' },
           !t.post && h('button', { class: 'btn fit', onclick: guard(async () => { await api('POST', `/api/takes/${id}/again`, { count: 4 }); toast('4 more takes queued'); go('library'); }) }, '4 more takes of this'),
           h('button', { class: 'btn fit', onclick: () => { Object.assign(draft, { scene: t.scene, cast: t.cast.map((r) => ({ character: r.character, outfit: r.outfit || 0, voice: r.voice || 0 })) }); saveDraft(); go('create'); } }, 'Change the scene'),
-          h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!confirm('Delete this take and its video?')) return; await api('DELETE', '/api/takes/' + id); go('library'); }) }, 'Delete')))));
+          h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!confirm('Delete this take and its video?')) return; await api('DELETE', '/api/takes/' + id); go('library', 0, true); }) }, 'Delete')))));
   if (t.compare) {
     const r = await api('GET', '/api/takes?compare=' + encodeURIComponent(t.compare));
     const pair = r.takes.reverse();
@@ -261,33 +283,74 @@ async function viewTake(view, id) {
 }
 
 // ---------- Cast ----------
-async function viewCast(view) {
+const castView = Object.assign({ kind: 'character', q: '' }, JSON.parse(localStorage.getItem('takes.cast') || 'null'));
+async function viewCast(view, id) {
   await refresh();
-  view.append(head('Cast', 'The people, clothes and voices your scenes can use.'));
-  for (const [kind, label] of Object.entries(kinds)) {
-    const audio = kind === 'voice';
-    const name = h('input', { placeholder: audio ? 'Name of a new voice' : `Name of a new ${kind}` });
-    const add = guard(async () => { await api('POST', '/api/items', { kind, name: name.value }); go('cast'); });
-    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
-    view.append(h('h3', {}, `${label} · ${byKind(kind).length}`), h('div', { class: 'people' }, byKind(kind).map((it) => {
-      const save = guard(async () => { await api('POST', '/api/items', { id: it.id, name: nameIn.value, description: desc.value }); toast('Saved'); });
-      const nameIn = h('input', { class: 'name', value: it.name, onchange: save });
-      const desc = h('input', { value: it.description, onchange: save, placeholder: audio ? 'Where it is from, e.g. "street interview"' : 'Words the prompt should carry, e.g. "early thirties, freckles"' });
-      const file = h('input', { type: 'file', multiple: '', accept: audio ? 'audio/*' : 'image/*', hidden: true, onchange: guard(async () => {
-        const fd = new FormData(); for (const f of file.files) fd.append('file', f);
-        await api('POST', `/api/items/${it.id}/assets`, fd); go('cast');
-      }) });
-      return h('div', { class: 'panel' },
-        h('div', { class: 'row', style: 'align-items:center' }, nameIn,
-          h('button', { class: 'btn bad small fit', onclick: guard(async () => { if (!confirm(`Delete ${it.name} and its files? Takes made with it stay.`)) return; await api('DELETE', '/api/items/' + it.id); go('cast'); }) }, 'Delete')),
-        desc,
-        h('div', { class: 'thumbs' }, it.assets.map((a) => h('div', { class: 'thumb' },
-          audio ? h('audio', { src: '/media/refs/' + a.file, controls: '' }) : h('img', { src: '/media/refs/' + a.file, loading: 'lazy', alt: '' }),
-          h('button', { title: 'Remove', onclick: guard(async () => { await api('DELETE', '/api/assets/' + a.id); go('cast'); }) }, '×'))),
-          file, h('button', { class: 'add' + (audio ? ' wide' : ''), onclick: () => file.click() }, audio ? '+ Audio clip' : '+ Picture')));
-    })),
-    h('div', { class: 'row', style: 'max-width:460px; margin-bottom:26px' }, name, h('button', { class: 'btn fit', onclick: add }, icon('create'), 'Add')));
-  }
+  if (id) return viewCastItem(view, id);
+  if (!kinds[castView.kind]) castView.kind = 'character';
+  const list = h('div');
+  const name = h('input', {});
+  const add = guard(async () => { const it = await api('POST', '/api/items', { kind: castView.kind, name: name.value }); go('cast', it.id); });
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+  let playing;
+  const draw = () => {
+    localStorage.setItem('takes.cast', JSON.stringify(castView));
+    const kind = castView.kind, audio = kind === 'voice', q = castView.q.trim().toLowerCase();
+    name.placeholder = audio ? 'Name of a new voice' : `Name of a new ${kind}`;
+    const items = byKind(kind).filter((i) => !q || (i.name + ' ' + i.description).toLowerCase().includes(q));
+    if (!items.length) return list.replaceChildren(h('div', { class: 'empty' }, icon('cast'), h('b', {}, q ? 'Nothing matches' : `No ${kinds[kind].toLowerCase()} yet`), q ? '' : 'Name one below, then add its files.'));
+    list.className = audio ? 'voices' : 'tiles';
+    list.replaceChildren(...items.map((it) => {
+      const a = it.assets[0];
+      if (!audio) return h('div', { class: 'card tile', onclick: () => go('cast', it.id) },
+        a ? h('img', { src: '/media/refs/' + a.file, loading: 'lazy', alt: '' }) : h('div', { class: 'ph' }, icon('person'), 'no picture'),
+        it.assets.length > 1 && h('div', { class: 'tags' }, h('span', { class: 'tag' }, it.assets.length)),
+        h('div', { class: 'meta' }, h('b', {}, it.name)));
+      const el = a && h('audio', { src: '/media/refs/' + a.file, preload: 'none' });
+      const btn = h('button', { class: 'btn play', disabled: !a, title: 'Listen', onclick: (e) => {
+        e.stopPropagation();
+        if (playing && playing !== el) { playing.pause(); playing.currentTime = 0; }
+        playing = el; if (el.paused) el.play(); else el.pause();
+      } }, '▶');
+      if (el) { el.onplay = () => (btn.textContent = '❚❚'); el.onpause = el.onended = () => (btn.textContent = '▶'); }
+      return h('div', { class: 'voice', onclick: () => go('cast', it.id) }, btn, el,
+        h('div', { class: 'who' }, h('b', {}, it.name), h('span', {}, it.description || (a ? '' : 'no audio yet'))), h('span', { class: 'dim' }, '›'));
+    }));
+  };
+  const chips = h('div', { class: 'chips' });
+  const drawChips = () => chips.replaceChildren(...Object.entries(kinds).map(([k, label]) =>
+    h('button', { class: 'chip' + (castView.kind === k ? ' on' : ''), onclick: () => { castView.kind = k; drawChips(); draw(); } }, `${label} ${byKind(k).length}`)));
+  drawChips(); draw();
+  view.append(head('Cast', 'The people, clothes and voices your scenes can use.'),
+    h('div', { class: 'bar' }, chips,
+      h('div', { class: 'search' }, icon('search'), h('input', { value: castView.q, placeholder: 'Search', oninput: (e) => { castView.q = e.target.value; draw(); } }))),
+    h('div', { class: 'row', style: 'max-width:460px; margin-bottom:16px' }, name, h('button', { class: 'btn fit', onclick: add }, icon('create'), 'Add')),
+    list);
+}
+function viewCastItem(view, id) {
+  const it = item(id);
+  if (!it) { view.append(h('div', { class: 'empty' }, h('b', {}, 'This is gone'), link('Back to the cast', () => go('cast', 0, true)))); return; }
+  const audio = it.kind === 'voice';
+  const save = guard(async () => { await api('POST', '/api/items', { id: it.id, name: nameIn.value, description: desc.value }); toast('Saved'); });
+  const nameIn = h('input', { value: it.name, onchange: save });
+  const desc = h('textarea', { value: it.description, onchange: save, style: 'min-height:100px', placeholder: audio ? 'Where it is from, e.g. "street interview"' : 'Words the prompt should carry, e.g. "early thirties, freckles"' });
+  const file = h('input', { type: 'file', multiple: '', accept: audio ? 'audio/*' : 'image/*', hidden: true, onchange: guard(async () => {
+    const fd = new FormData(); for (const f of file.files) fd.append('file', f);
+    await api('POST', `/api/items/${it.id}/assets`, fd); go('cast', it.id);
+  }) });
+  view.append(h('button', { class: 'btn ghost', onclick: () => go('cast') }, icon('back'), 'Cast'),
+    h('div', { class: 'panel', style: 'margin-top:8px; max-width:720px' },
+      h('h3', {}, kinds[it.kind].replace(/s$/, '')),
+      h('label', { style: 'margin-top:0' }, 'Name'), nameIn,
+      h('label', {}, 'Description (goes into the prompt)'), desc,
+      h('label', {}, audio ? 'Audio clips' : 'Reference pictures'),
+      h('div', { class: 'thumbs big' }, it.assets.map((a) => h('div', { class: 'thumb' },
+        audio ? h('audio', { src: '/media/refs/' + a.file, controls: '' }) : h('img', { src: '/media/refs/' + a.file, loading: 'lazy', alt: '' }),
+        h('button', { title: 'Remove', onclick: guard(async () => { await api('DELETE', '/api/assets/' + a.id); go('cast', it.id); }) }, '×'))),
+        file, h('button', { class: 'add' + (audio ? ' wide' : ''), onclick: () => file.click() }, audio ? '+ Audio clip' : '+ Picture')),
+      h('div', { class: 'row', style: 'margin-top:18px' },
+        h('button', { class: 'btn fit', onclick: () => { filter.item = it.id; filter.q = ''; filter.show = ''; saveFilter(); go('library'); } }, 'Takes with this'),
+        h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!confirm(`Delete ${it.name} and its files? Takes made with it stay.`)) return; await api('DELETE', '/api/items/' + it.id); go('cast', 0, true); }) }, 'Delete'))));
 }
 
 // ---------- Playbook ----------
@@ -328,4 +391,5 @@ async function viewSettings(view) {
   view.append(head('Settings', 'Presets decide model, size, length and speed of a take.'), ...state.presets.map(form), form({ id: 0, name: '', settings: template }));
 }
 
-go(tabs[localStorage.getItem('takes.tab')] ? localStorage.getItem('takes.tab') : 'create');
+if (!route()) history.replaceState(null, '', '#/' + (tabs[localStorage.getItem('takes.tab')] ? localStorage.getItem('takes.tab') : 'create'));
+pushed = true; render();
