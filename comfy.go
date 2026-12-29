@@ -22,6 +22,8 @@ type Comfy struct {
 	URL, WakeURL string
 	Text, VAE    string // text encoder and video VAE file names
 	AudioVAE     string
+	Upscaler     string // 2x model in upscale_models
+	Interpolator string // model in frame_interpolation
 	hc           *http.Client
 	lastWake     time.Time
 }
@@ -179,6 +181,41 @@ func (c *Comfy) Graph(t *Take, refs []Ref) map[string]node {
 	return g
 }
 
+// PostGraph builds the job that reworks a finished clip (src is its uploaded
+// name): grade at the original size, then double the frames, then double
+// the size. In that order the sharpening never sees the big frames (it
+// fails on large batches) and the interpolation runs on small ones.
+func (c *Comfy) PostGraph(t *Take, src string) map[string]node {
+	p, s := *t.Post, t.Settings
+	g := map[string]node{
+		"load":  n("LoadVideo", map[string]any{"file": src}),
+		"parts": n("GetVideoComponents", map[string]any{"video": link("load", 0)}),
+	}
+	img, fps := link("parts", 0), 24.0
+	if p.Grade {
+		g["contrast"] = n("AdjustContrast", map[string]any{"images": img, "factor": 1.08})
+		g["sharpen"] = n("ImageSharpen", map[string]any{"image": link("contrast", 0), "sharpen_radius": 1, "sigma": 0.6, "alpha": 0.4})
+		img = link("sharpen", 0)
+	}
+	if p.Smooth {
+		g["interp_model"] = n("FrameInterpolationModelLoader", map[string]any{"model_name": c.Interpolator})
+		g["interp"] = n("FrameInterpolate", map[string]any{"interp_model": link("interp_model", 0), "images": img, "multiplier": 2})
+		img, fps = link("interp", 0), 48.0
+	}
+	if p.Upscale {
+		g["up_model"] = n("UpscaleModelLoader", map[string]any{"model_name": c.Upscaler})
+		g["up"] = n("ImageUpscaleWithModel", map[string]any{"upscale_model": link("up_model", 0), "image": img})
+		img = link("up", 0)
+	}
+	tw := 240
+	g["frame"] = n("ImageFromBatch", map[string]any{"image": img, "batch_index": 12, "length": 1})
+	g["small"] = n("ImageScale", map[string]any{"image": link("frame", 0), "upscale_method": "area", "width": tw, "height": tw * s.Height / s.Width, "crop": "disabled"})
+	g["save_still"] = n("SaveImage", map[string]any{"images": link("small", 0), "filename_prefix": fmt.Sprintf("takes/still_%06d", t.ID)})
+	g["clip_out"] = n("CreateVideo", map[string]any{"images": img, "audio": link("parts", 1), "fps": fps})
+	g["save"] = n("SaveVideo", map[string]any{"video": link("clip_out", 0), "filename_prefix": fmt.Sprintf("takes/take_%06d", t.ID), "format": "auto", "codec": "auto"})
+	return g
+}
+
 // Queue hands a job to ComfyUI and returns its id.
 func (c *Comfy) Queue(ctx context.Context, g map[string]node) (string, error) {
 	body, _ := json.Marshal(map[string]any{"prompt": g, "client_id": "takes"})
@@ -266,7 +303,7 @@ func (c *Comfy) Check(ctx context.Context, id string) (*Result, error) {
 			for _, f := range o.Images {
 				if id == "save_still" {
 					r.Still, r.StillDir = f.Filename, f.Subfolder
-				} else {
+				} else if id == "save" {
 					r.File, r.Subfolder = f.Filename, f.Subfolder
 				}
 			}

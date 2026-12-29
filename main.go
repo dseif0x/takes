@@ -55,11 +55,13 @@ func main() {
 		log.Fatal(err)
 	}
 	comfy := &Comfy{
-		URL:      strings.TrimRight(env("COMFY_URL", "http://127.0.0.1:8188"), "/"),
-		WakeURL:  os.Getenv("COMFY_WAKE_URL"),
-		Text:     env("H3_TEXT_ENCODER", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"),
-		VAE:      env("H3_VIDEO_VAE", "minimax_h3_video_vae_int8_convrot.safetensors"),
-		AudioVAE: env("H3_AUDIO_VAE", "minimax_h3_audio_vae_fp32.safetensors"),
+		URL:          strings.TrimRight(env("COMFY_URL", "http://127.0.0.1:8188"), "/"),
+		WakeURL:      os.Getenv("COMFY_WAKE_URL"),
+		Text:         env("H3_TEXT_ENCODER", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"),
+		VAE:          env("H3_VIDEO_VAE", "minimax_h3_video_vae_int8_convrot.safetensors"),
+		AudioVAE:     env("H3_AUDIO_VAE", "minimax_h3_audio_vae_fp32.safetensors"),
+		Upscaler:     env("POST_UPSCALE_MODEL", "2xNomosUni_span_multijpg.safetensors"),
+		Interpolator: env("POST_INTERPOLATION_MODEL", "rife_v4.26.safetensors"),
 	}
 	app := &App{Store: store, Comfy: comfy, Data: media, Token: os.Getenv("MCP_TOKEN")}
 	app.Worker = &Worker{Store: store, Comfy: comfy, Data: media}
@@ -153,35 +155,15 @@ func (a *App) Routes() http.Handler {
 		if err := r.ParseMultipartForm(64 << 20); err != nil {
 			return nil, err
 		}
-		want, exts := "image", map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".webp": true}
-		if it.Kind == "voice" {
-			want, exts = "audio", map[string]bool{".wav": true, ".mp3": true, ".flac": true, ".ogg": true, ".m4a": true}
-		}
 		added := 0
 		for _, fh := range r.MultipartForm.File["file"] {
-			ext := strings.ToLower(filepath.Ext(fh.Filename))
-			if !exts[ext] {
-				return nil, fmt.Errorf("%s: a %s needs %s files", fh.Filename, it.Kind, want)
-			}
 			src, err := fh.Open()
 			if err != nil {
 				return nil, err
 			}
-			name := fmt.Sprintf("%s_%d_%s%s", it.Kind, it.ID, randHex(6), ext)
-			dst, err := os.Create(filepath.Join(a.Data, "refs", name))
-			if err != nil {
-				src.Close()
-				return nil, err
-			}
-			_, err = io.Copy(dst, src)
+			_, err = a.AddReference(it, fh.Filename, src)
 			src.Close()
-			if cerr := dst.Close(); err == nil {
-				err = cerr
-			}
 			if err != nil {
-				return nil, err
-			}
-			if _, err := a.Store.AddAsset(Asset{ItemID: it.ID, Media: want, File: name}); err != nil {
 				return nil, err
 			}
 			added++
@@ -280,6 +262,13 @@ func (a *App) Routes() http.Handler {
 		json.NewDecoder(r.Body).Decode(&b)
 		return a.Again(id(r), b.Count)
 	})
+	api("POST /api/takes/{id}/post", func(r *http.Request) (any, error) {
+		var p Post
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			return nil, err
+		}
+		return a.PostProcess(id(r), p)
+	})
 	api("DELETE /api/takes/{id}", func(r *http.Request) (any, error) {
 		t, err := a.Store.Take(id(r))
 		if err != nil {
@@ -296,6 +285,47 @@ func (a *App) Routes() http.Handler {
 	})
 	return mux
 }
+
+// AddReference stores a reference file for an item: pictures for characters
+// and outfits, audio for voices. The file type is taken from the name.
+func (a *App) AddReference(it *Item, filename string, src io.Reader) (*Asset, error) {
+	want, exts := "image", map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".webp": true}
+	if it.Kind == "voice" {
+		want, exts = "audio", map[string]bool{".wav": true, ".mp3": true, ".flac": true, ".ogg": true, ".m4a": true}
+	}
+	ext := strings.ToLower(filepath.Ext(filename))
+	if !exts[ext] {
+		return nil, fmt.Errorf("%s: a %s needs %s files", filename, it.Kind, want)
+	}
+	name := fmt.Sprintf("%s_%d_%s%s", it.Kind, it.ID, randHex(6), ext)
+	path := filepath.Join(a.Data, "refs", name)
+	dst, err := os.Create(path)
+	if err != nil {
+		return nil, err
+	}
+	n, err := io.Copy(dst, io.LimitReader(src, maxReference+1))
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && n > maxReference {
+		err = fmt.Errorf("%s: larger than %d MB", filename, maxReference>>20)
+	}
+	if err == nil && n == 0 {
+		err = fmt.Errorf("%s: empty file", filename)
+	}
+	if err != nil {
+		os.Remove(path)
+		return nil, err
+	}
+	as := Asset{ItemID: it.ID, Media: want, File: name}
+	if as.ID, err = a.Store.AddAsset(as); err != nil {
+		os.Remove(path)
+		return nil, err
+	}
+	return &as, nil
+}
+
+const maxReference = 64 << 20
 
 func (a *App) removeRefs(files []string) {
 	for _, f := range files {
@@ -419,12 +449,55 @@ func (a *App) Order(o Order) ([]Take, error) {
 	return out, nil
 }
 
+// maxPostBytes bounds the frames a rework holds in memory at once (ComfyUI
+// keeps them as 32-bit floats): above it the job is refused, not tried.
+const maxPostBytes = 24 << 30
+
+// PostProcess queues a reworked copy of a finished clip: bigger, smoother,
+// graded. The copy is a take of its own that remembers where it came from.
+func (a *App) PostProcess(id int64, p Post) (*Take, error) {
+	if !p.Upscale && !p.Smooth && !p.Grade {
+		return nil, fmt.Errorf("pick at least one of upscale, smooth, grade")
+	}
+	src, err := a.Store.Take(id)
+	if err != nil {
+		return nil, err
+	}
+	if src.Status != "done" {
+		return nil, fmt.Errorf("this take has no clip yet")
+	}
+	if src.Post != nil && (src.Post.Upscale && p.Upscale || src.Post.Smooth && p.Smooth) {
+		return nil, fmt.Errorf("this clip was already made bigger or smoother; start from the original take")
+	}
+	s := src.Settings
+	frames, w, h := int64(Frames(s.Seconds)), int64(s.Width), int64(s.Height)
+	if src.Post != nil && src.Post.Smooth || p.Smooth {
+		frames *= 2
+	}
+	if src.Post != nil && src.Post.Upscale || p.Upscale {
+		w, h = w*2, h*2
+	}
+	if frames*w*h*12 > maxPostBytes {
+		return nil, fmt.Errorf("too large to rework in one go (%d frames at %d×%d); pick fewer steps", frames, w, h)
+	}
+	t := Take{Batch: randHex(4), Parent: src.ID, Label: p.Label(), Scene: src.Scene, Prompt: src.Prompt, Cast: src.Cast, People: src.People,
+		Settings: s, Seed: src.Seed, Post: &p}
+	if err := a.Store.AddTake(&t); err != nil {
+		return nil, err
+	}
+	a.Worker.Kick()
+	return &t, nil
+}
+
 // Again queues new takes of an existing one: same scene, cast and settings,
 // new seeds. The new takes remember the one they came from.
 func (a *App) Again(id int64, count int) ([]Take, error) {
 	t, err := a.Store.Take(id)
 	if err != nil {
 		return nil, err
+	}
+	if t.Post != nil {
+		return nil, fmt.Errorf("this is a reworked clip; make more takes from the original")
 	}
 	s := t.Settings
 	return a.Order(Order{Scene: t.Scene, Cast: t.Cast, Settings: &s, Count: count, Parent: t.ID})

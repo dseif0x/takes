@@ -49,6 +49,28 @@ type Settings struct {
 	RefSize    string  `json:"ref_size"`
 }
 
+// Post says what to do to a finished clip. A take with Post set is made
+// from its parent's clip instead of from a prompt.
+type Post struct {
+	Upscale bool `json:"upscale"` // twice the size
+	Smooth  bool `json:"smooth"`  // twice the frames (48 fps)
+	Grade   bool `json:"grade"`   // a little more contrast and sharpness
+}
+
+func (p Post) Label() string {
+	var parts []string
+	if p.Upscale {
+		parts = append(parts, "2× size")
+	}
+	if p.Smooth {
+		parts = append(parts, "48 fps")
+	}
+	if p.Grade {
+		parts = append(parts, "graded")
+	}
+	return strings.Join(parts, ", ")
+}
+
 type Preset struct {
 	ID       int64    `json:"id"`
 	Name     string   `json:"name"`
@@ -76,6 +98,7 @@ type Take struct {
 	Cast     []Role   `json:"cast"`
 	People   string   `json:"people"` // names, for display and search
 	Settings Settings `json:"settings"`
+	Post     *Post    `json:"post,omitempty"`
 	Seed     int64    `json:"seed"`
 	ComfyID  string   `json:"comfy_id,omitempty"`
 	File     string   `json:"file,omitempty"`
@@ -110,6 +133,8 @@ func OpenStore(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
+	// Added after the first release; fails harmlessly when it is there.
+	db.Exec(`ALTER TABLE takes ADD COLUMN post TEXT NOT NULL DEFAULT ''`)
 	s := &Store{db}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM presets`).Scan(&n); err != nil {
@@ -316,14 +341,20 @@ func (s *Store) DeleteNote(id int64) error {
 	return err
 }
 
-const takeCols = `id, batch, parent, compare, label, status, scene, prompt, roles, people, settings, seed, comfy_id, file, seconds, rating, note, error, created, finished`
+const takeCols = `id, batch, parent, compare, label, status, scene, prompt, roles, people, settings, seed, comfy_id, file, seconds, rating, note, error, created, finished, post`
 
 func scanTake(sc interface{ Scan(...any) error }) (*Take, error) {
 	var t Take
-	var cast, set string
+	var cast, set, post string
 	if err := sc.Scan(&t.ID, &t.Batch, &t.Parent, &t.Compare, &t.Label, &t.Status, &t.Scene, &t.Prompt, &cast, &t.People, &set, &t.Seed,
-		&t.ComfyID, &t.File, &t.Seconds, &t.Rating, &t.Note, &t.Error, &t.Created, &t.Finished); err != nil {
+		&t.ComfyID, &t.File, &t.Seconds, &t.Rating, &t.Note, &t.Error, &t.Created, &t.Finished, &post); err != nil {
 		return nil, err
+	}
+	if post != "" {
+		t.Post = &Post{}
+		if err := json.Unmarshal([]byte(post), t.Post); err != nil {
+			return nil, err
+		}
 	}
 	if err := json.Unmarshal([]byte(cast), &t.Cast); err != nil {
 		return nil, err
@@ -338,8 +369,13 @@ func (s *Store) AddTake(t *Take) error {
 	cast, _ := json.Marshal(t.Cast)
 	set, _ := json.Marshal(t.Settings)
 	t.Created, t.Status = now(), "queued"
-	r, err := s.db.Exec(`INSERT INTO takes (batch, parent, compare, label, status, scene, prompt, roles, people, settings, seed, created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.Batch, t.Parent, t.Compare, t.Label, t.Status, t.Scene, t.Prompt, string(cast), t.People, string(set), t.Seed, t.Created)
+	post := ""
+	if t.Post != nil {
+		b, _ := json.Marshal(t.Post)
+		post = string(b)
+	}
+	r, err := s.db.Exec(`INSERT INTO takes (batch, parent, compare, label, status, scene, prompt, roles, people, settings, seed, created, post) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.Batch, t.Parent, t.Compare, t.Label, t.Status, t.Scene, t.Prompt, string(cast), t.People, string(set), t.Seed, t.Created, post)
 	if err != nil {
 		return err
 	}

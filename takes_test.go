@@ -90,7 +90,11 @@ func fakeComfy(t *testing.T) *httptest.Server {
 			Prompt map[string]node `json:"prompt"`
 		}
 		json.NewDecoder(r.Body).Decode(&b)
-		if b.Prompt["img0"] == nil {
+		if b.Prompt["load"] != nil {
+			if b.Prompt["up"] == nil || b.Prompt["interp"] != nil {
+				t.Errorf("rework job has the wrong steps")
+			}
+		} else if b.Prompt["img0"] == nil {
 			t.Errorf("job without the reference picture")
 		}
 		w.Write([]byte(`{"prompt_id":"job1"}`))
@@ -169,6 +173,16 @@ func TestOrderToFinishedTake(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	// a reworked copy is a take of its own that points at the original
+	rec = call("POST", fmt.Sprintf("/api/takes/%d/post", made[0].ID), `{"upscale":true}`)
+	var copyOf Take
+	json.Unmarshal(rec.Body.Bytes(), &copyOf)
+	if rec.Code != 200 || copyOf.Parent != made[0].ID || copyOf.Label != "2× size" {
+		t.Fatalf("rework: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("POST", fmt.Sprintf("/api/takes/%d/post", made[0].ID), `{}`); rec.Code != 400 {
+		t.Errorf("rework with nothing picked: %d", rec.Code)
+	}
 	if rec := call("GET", "/api/takes?item=1&q=waves", ""); !strings.Contains(rec.Body.String(), `"people":"Mia"`) {
 		t.Errorf("library filter: %s", rec.Body)
 	}
@@ -184,11 +198,13 @@ func TestOrderToFinishedTake(t *testing.T) {
 }
 
 func TestMCP(t *testing.T) {
-	store, err := OpenStore(filepath.Join(t.TempDir(), "t.db"))
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "refs"), 0o755)
+	store, err := OpenStore(filepath.Join(dir, "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{Store: store, Comfy: &Comfy{}, Token: "secret"}
+	app := &App{Store: store, Comfy: &Comfy{}, Token: "secret", Data: dir}
 	app.Worker = &Worker{Store: store, kick: make(chan struct{}, 1)}
 	h := app.Routes()
 	call := func(token, body string) *httptest.ResponseRecorder {
@@ -210,5 +226,29 @@ func TestMCP(t *testing.T) {
 	}
 	if c, _ := store.Counts(); c["queued"] != 2 {
 		t.Errorf("counts %v", c)
+	}
+	tool := func(name, args string) string {
+		return call("secret", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"`+name+`","arguments":`+args+`}}`).Body.String()
+	}
+	if out := tool("save_cast_item", `{"kind":"character","name":"Mia"}`); !strings.Contains(out, `{\"id\":1}`) {
+		t.Fatalf("save_cast_item: %s", out)
+	}
+	if out := tool("add_reference", `{"item":1,"data":"cG5n","filename":"a.png"}`); !strings.Contains(out, `image`) {
+		t.Errorf("add_reference: %s", out)
+	}
+	if out := tool("add_reference", `{"item":1,"data":"cG5n","filename":"a.wav"}`); !strings.Contains(out, `"isError":true`) {
+		t.Errorf("audio for a character should be refused: %s", out)
+	}
+	if out := tool("add_reference", `{"item":1,"url":"http://127.0.0.1:1/a.png"}`); !strings.Contains(out, `not a public address`) {
+		t.Errorf("fetch from inside should be refused: %s", out)
+	}
+	if out := tool("list_cast", `{}`); !strings.Contains(out, `\"references\":[1]`) {
+		t.Errorf("list_cast: %s", out)
+	}
+	if out := tool("remove_cast", `{"item":1}`); !strings.Contains(out, `true`) {
+		t.Errorf("remove_cast: %s", out)
+	}
+	if left, _ := os.ReadDir(filepath.Join(dir, "refs")); len(left) != 0 {
+		t.Errorf("reference files left behind: %v", left)
 	}
 }

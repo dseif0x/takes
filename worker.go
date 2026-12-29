@@ -71,6 +71,22 @@ func (w *Worker) make(ctx context.Context, t *Take) (string, error) {
 			id = "" // ComfyUI lost the job: make it again
 		}
 	}
+	if id == "" && t.Post != nil {
+		src, err := w.Store.Take(t.Parent)
+		if err != nil || src.File == "" {
+			return "", fmt.Errorf("the clip this was to be made from is gone")
+		}
+		name, err := w.Comfy.Upload(ctx, filepath.Join(w.Data, "takes", filepath.Base(src.File)))
+		if err != nil {
+			return "", fmt.Errorf("handing the clip to ComfyUI: %w", err)
+		}
+		if id, err = w.Comfy.Queue(ctx, w.Comfy.PostGraph(t, name)); err != nil {
+			return "", err
+		}
+		if err := w.Store.SetRunning(t.ID, id); err != nil {
+			return "", err
+		}
+	}
 	if id == "" {
 		built, err := BuildPrompt(t.Scene, t.Cast, w.Store.Item)
 		if err != nil {

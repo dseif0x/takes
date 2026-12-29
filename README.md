@@ -14,8 +14,9 @@ you set a scene up, queue takes of it and find them again.
   it came from. Search by words, filter by character, outfit, voice or rating; mark keepers and rejects.
 - **Comparisons**: run the same seeds with a second settings preset and look at the results side by side.
 - **Playbook**: notes on what worked. Verdicts of comparisons go there with one click.
-- **MCP**: `POST /mcp` offers the same to an assistant: read the cast and the playbook, preview a prompt, queue
-  takes, list and rate results.
+- **Rework**: one click makes a finished take twice the size, smoother (48 fps) or colour graded.
+- **MCP**: `POST /mcp` offers the same to an assistant: build the cast (also from picture and audio URLs), read
+  the playbook, preview a prompt, queue takes, list, rate and rework results.
 
 One Go binary with the page built in, SQLite for the data. No login of its own: put it behind something that
 has one.
@@ -42,11 +43,21 @@ docker run -p 8080:8080 -v takes:/data -e COMFY_URL=http://comfyui:8188 ghcr.io/
 | `MEDIA_DIR` | `DATA_DIR` | Reference files and clips (may be a slower, larger disk) |
 | `MCP_TOKEN` | | Bearer token `/mcp` asks for; empty leaves it open |
 | `H3_TEXT_ENCODER`, `H3_VIDEO_VAE`, `H3_AUDIO_VAE` | the official file names | |
+| `POST_UPSCALE_MODEL` | `2xNomosUni_span_multijpg.safetensors` | 2× model for rework |
+| `POST_INTERPOLATION_MODEL` | `rife_v4.26.safetensors` | frame interpolation model for rework |
 | `PORT` | `8080` | |
+
+## Rework
+
+A finished take can go through a second pass that makes a new take next to it: twice the size (an upscale
+model, frame by frame), twice the frames (24 to 48 a second, RIFE) and a mild colour grade (contrast and
+sharpening). These use core ComfyUI nodes; the two model files go into `models/upscale_models` and
+`models/frame_interpolation`. On a 12 GB card all three together take about three minutes for a 5 second
+clip.
 
 ## Not in it (yet)
 
-Upscaling, face repair, frame interpolation and other steps after a take is made.
+Face repair, and HDR output (ComfyUI can write it, but as 10-bit H.264 that phones do not play).
 
 ## Develop
 
