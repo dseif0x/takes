@@ -1,0 +1,205 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFrames(t *testing.T) {
+	for sec, want := range map[float64]int{1: 22, 3: 73, 5: 124, 10: 243, 15: 362} {
+		if got := Frames(sec); got != want {
+			t.Errorf("Frames(%v) = %d, want %d", sec, got, want)
+		}
+	}
+}
+
+func items(list ...Item) func(int64) (*Item, error) {
+	return func(id int64) (*Item, error) {
+		for i := range list {
+			if list[i].ID == id {
+				return &list[i], nil
+			}
+		}
+		return nil, fmt.Errorf("no item %d", id)
+	}
+}
+
+func TestBuildPrompt(t *testing.T) {
+	get := items(
+		Item{ID: 1, Kind: "character", Name: "Mia", Description: "freckles", Assets: []Asset{{Media: "image", File: "a.png"}, {Media: "image", File: "b.png"}}},
+		Item{ID: 2, Kind: "outfit", Name: "red coat", Assets: []Asset{{Media: "image", File: "c.png"}}},
+		Item{ID: 3, Kind: "voice", Name: "interview", Assets: []Asset{{Media: "audio", File: "v.wav"}}},
+		Item{ID: 4, Kind: "character", Name: "Jo", Assets: []Asset{{Media: "image", File: "d.png"}}},
+	)
+	b, err := BuildPrompt(" She waves. ", []Role{{Character: 1, Outfit: 2, Voice: 3}, {Character: 4}}, get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Mia is the person in <Picture 1> and <Picture 2> (freckles). Mia wears the outfit shown in <Picture 3>. Mia speaks with the voice in <Audio 1>. Jo is the person in <Picture 4>.\n\nShe waves."
+	if b.Prompt != want {
+		t.Errorf("prompt:\n%s\nwant:\n%s", b.Prompt, want)
+	}
+	if len(b.Refs) != 5 || b.Refs[2].File != "c.png" || b.Refs[3].Media != "audio" || b.People != "Mia, Jo" {
+		t.Errorf("refs %+v people %q", b.Refs, b.People)
+	}
+	many := Item{ID: 9, Kind: "character", Name: "X"}
+	for i := 0; i < 10; i++ {
+		many.Assets = append(many.Assets, Asset{Media: "image", File: "x"})
+	}
+	if _, err := BuildPrompt("s", []Role{{Character: 9}}, items(many)); err == nil {
+		t.Error("ten pictures should be refused")
+	}
+}
+
+func TestGraph(t *testing.T) {
+	c := &Comfy{Text: "te", VAE: "v", AudioVAE: "a"}
+	tk := &Take{ID: 7, Prompt: "p", Seed: 5, Settings: Settings{Checkpoint: "ck", Lora: "l", Steps: 8, Sampler: "s", Scheduler: "simple", Width: 768, Height: 1040, Seconds: 10, Sparse: true, Tau: 1.3, RefSize: "match"}}
+	g := c.Graph(tk, []Ref{{"image", "takes/a.png"}, {"audio", "takes/v.wav"}, {"image", "takes/b.png"}})
+	in := g["r2v"]["inputs"].(map[string]any)
+	if in["length"] != 243 || in["ref_images.ref_image_1"] == nil || in["ref_audios.ref_audio_0"] == nil {
+		t.Errorf("r2v inputs %v", in)
+	}
+	if m := g["sched"]["inputs"].(map[string]any)["model"].([]any); m[0] != "sparse" {
+		t.Errorf("scheduler model %v", m)
+	}
+	if m := g["sparse"]["inputs"].(map[string]any)["model"].([]any); m[0] != "lora" {
+		t.Errorf("sparse model %v", m)
+	}
+}
+
+// fakeComfy answers like ComfyUI: a job is done at the second check.
+func fakeComfy(t *testing.T) *httptest.Server {
+	checks := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/system_stats", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) })
+	mux.HandleFunc("/upload/image", func(w http.ResponseWriter, r *http.Request) {
+		r.ParseMultipartForm(1 << 20)
+		json.NewEncoder(w).Encode(map[string]string{"name": r.MultipartForm.File["image"][0].Filename, "subfolder": "takes"})
+	})
+	mux.HandleFunc("/prompt", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Prompt map[string]node `json:"prompt"`
+		}
+		json.NewDecoder(r.Body).Decode(&b)
+		if b.Prompt["img0"] == nil {
+			t.Errorf("job without the reference picture")
+		}
+		w.Write([]byte(`{"prompt_id":"job1"}`))
+	})
+	mux.HandleFunc("/history/job1", func(w http.ResponseWriter, r *http.Request) {
+		if checks++; checks < 2 {
+			w.Write([]byte("{}"))
+			return
+		}
+		w.Write([]byte(`{"job1":{"status":{"status_str":"success"},"outputs":{"save":{"images":[{"filename":"x.mp4","subfolder":"takes","type":"output"}]}}}}`))
+	})
+	mux.HandleFunc("/queue", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"queue_running":[[0,"job1"]],"queue_pending":[]}`))
+	})
+	mux.HandleFunc("/view", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("video")) })
+	return httptest.NewServer(mux)
+}
+
+func TestOrderToFinishedTake(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "refs"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "takes"), 0o755)
+	os.WriteFile(filepath.Join(dir, "refs", "a.png"), []byte("png"), 0o644)
+	store, err := OpenStore(filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := fakeComfy(t)
+	defer srv.Close()
+	comfy := &Comfy{URL: srv.URL}
+	app := &App{Store: store, Comfy: comfy, Data: dir}
+	app.Worker = &Worker{Store: store, Comfy: comfy, Data: dir}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go app.Worker.Run(ctx)
+	h := app.Routes()
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("X-Takes", "1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call("POST", "/api/items", `{"kind":"character","name":"Mia"}`); rec.Code != 200 {
+		t.Fatal(rec.Body)
+	}
+	store.AddAsset(Asset{ItemID: 1, Media: "image", File: "a.png"})
+	presets, _ := store.Presets()
+	body := fmt.Sprintf(`{"scene":"She waves.","cast":[{"character":1}],"count":2,"seed":10,"compare":[%d]}`, presets[1].ID)
+	rec := call("POST", "/api/takes", body)
+	var made []Take
+	json.Unmarshal(rec.Body.Bytes(), &made)
+	if rec.Code != 200 || len(made) != 4 || made[0].Seed != made[1].Seed || made[0].Compare == "" || made[0].Compare == made[2].Compare {
+		t.Fatalf("order: %d %s", rec.Code, rec.Body)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		tk, _ := store.Take(made[0].ID)
+		if tk.Status == "done" {
+			if b, _ := os.ReadFile(filepath.Join(dir, "takes", tk.File)); string(b) != "video" {
+				t.Fatalf("clip not stored: %q", b)
+			}
+			break
+		}
+		if tk.Status == "failed" || time.Now().After(deadline) {
+			t.Fatalf("take: %+v", tk)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if rec := call("GET", "/api/takes?item=1&q=waves", ""); !strings.Contains(rec.Body.String(), `"people":"Mia"`) {
+		t.Errorf("library filter: %s", rec.Body)
+	}
+	if rec := call("GET", "/api/takes?item=99", ""); !strings.Contains(rec.Body.String(), `"takes":[]`) {
+		t.Errorf("library filter for nobody: %s", rec.Body)
+	}
+	req := httptest.NewRequest("POST", "/api/takes", strings.NewReader(body))
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req)
+	if rec2.Code != http.StatusForbidden {
+		t.Errorf("request without the header: %d", rec2.Code)
+	}
+}
+
+func TestMCP(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Store: store, Comfy: &Comfy{}, Token: "secret"}
+	app.Worker = &Worker{Store: store, kick: make(chan struct{}, 1)}
+	h := app.Routes()
+	call := func(token, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/mcp", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call("wrong", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); rec.Code != 401 {
+		t.Errorf("wrong token: %d", rec.Code)
+	}
+	if rec := call("secret", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); !strings.Contains(rec.Body.String(), "queue_takes") {
+		t.Errorf("tools/list: %s", rec.Body)
+	}
+	rec := call("secret", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"queue_takes","arguments":{"scene":"A dog runs.","count":2}}}`)
+	if !strings.Contains(rec.Body.String(), `queued`) || strings.Contains(rec.Body.String(), `"isError":true`) {
+		t.Errorf("queue_takes: %s", rec.Body)
+	}
+	if c, _ := store.Counts(); c["queued"] != 2 {
+		t.Errorf("counts %v", c)
+	}
+}
