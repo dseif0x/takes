@@ -42,3 +42,5 @@ pre.prompt { white-space:pre-wrap; background:var(--bg); border:1px solid var(--
 .pair video { width:100%; border-radius:10px; }
 #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--panel); border:1px solid var(--line); padding:10px 16px; border-radius:10px; z-index:9; max-width:90vw; }
 @media (max-width:700px) { .detail { grid-template-columns:1fr; } .grid { grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); } }
+summary { cursor:pointer; color:var(--text); }
+details[open] > summary { color:var(--accent); margin-bottom:6px; }

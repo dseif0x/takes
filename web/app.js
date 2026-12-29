@@ -106,12 +106,11 @@ async function viewCreate(view) {
       h('textarea', { value: draft.scene, oninput: (e) => { draft.scene = e.target.value; rebuild(); } }),
       h('label', {}, 'Prompt as the model gets it'), preview, info),
     h('div', { class: 'panel' },
+      h('label', { style: 'margin-top:0' }, 'Settings'), h('select', { onchange: (e) => { draft.preset = +e.target.value; saveDraft(); showPreset(); } }, presetOptions(draft.preset)), presetInfo,
+      h('label', {}, 'Also make every take with (same seeds, to compare)'), h('select', { onchange: (e) => { draft.compare = +e.target.value; saveDraft(); } }, presetOptions(draft.compare, 'nothing else')),
       h('div', { class: 'row' },
-        h('div', {}, h('label', {}, 'Settings'), h('select', { onchange: (e) => { draft.preset = +e.target.value; saveDraft(); showPreset(); } }, presetOptions(draft.preset))),
-        h('div', {}, h('label', {}, 'Compare with (same seeds)'), h('select', { onchange: (e) => { draft.compare = +e.target.value; saveDraft(); } }, presetOptions(draft.compare, 'nothing'))),
         h('div', {}, h('label', {}, 'Takes'), h('input', { type: 'number', min: 1, max: 50, value: draft.count, oninput: (e) => { draft.count = +e.target.value; saveDraft(); } })),
         h('div', {}, h('label', {}, 'Seed (empty = random)'), h('input', { type: 'number', value: draft.seed, oninput: (e) => { draft.seed = e.target.value; saveDraft(); } }))),
-      presetInfo,
       h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn main', onclick: guard(async () => {
         const made = await api('POST', '/api/takes', { scene: draft.scene, cast: draft.cast, preset: draft.preset, count: draft.count || 1,
           seed: draft.seed ? +draft.seed : 0, compare: draft.compare && draft.compare !== draft.preset ? [draft.compare] : [] });
@@ -187,15 +186,15 @@ async function viewTake(view, id) {
   if (t.compare) {
     const r = await api('GET', '/api/takes?compare=' + encodeURIComponent(t.compare));
     const pair = r.takes.reverse();
-    const verdict = h('input', { placeholder: 'what did you see? e.g. "no visible difference, sparse is 30% faster"' });
+    const verdict = h('input', { placeholder: 'e.g. no visible difference, sparse is faster' });
     view.append(h('div', { class: 'panel', style: 'margin-top:16px' }, h('h2', { style: 'margin-top:0' }, 'Same seed, different settings'),
       h('div', { class: 'pair' }, pair.map((p) => h('div', {}, p.file ? h('video', { src: `/media/takes/${p.file}`, controls: '', loop: '', muted: '', playsinline: '' }) : h('div', { class: 'dim' }, p.status),
         h('div', { class: 'dim' }, `#${p.id} ${p.label}${p.gen_seconds ? ` · ${Math.round(p.gen_seconds / 6) / 10} min` : ''}`)))),
-      h('div', { class: 'row', style: 'margin-top:10px' }, verdict, h('button', { class: 'btn fit', onclick: guard(async () => {
+      h('label', {}, 'What did you see?'), verdict, h('button', { class: 'btn', style: 'margin-top:8px', onclick: guard(async () => {
         if (!verdict.value.trim()) return;
         await api('POST', '/api/notes', { title: 'Compared: ' + pair.map((p) => p.label).join(' vs. '), body: `${verdict.value.trim()}\n\nTakes ${pair.map((p) => '#' + p.id).join(', ')}, seed ${t.seed}.`, tags: 'comparison', enabled: true });
         toast('Added to the playbook'); verdict.value = '';
-      }) }, 'Add to the playbook'))));
+      }) }, 'Add to the playbook')));
   }
   if (t.status === 'queued' || t.status === 'running') pollTimer = setInterval(async () => { const n = await api('GET', '/api/takes/' + id).catch(() => null); if (n && n.status !== t.status) go('library', id); }, 6000);
 }
@@ -250,8 +249,8 @@ async function viewSettings(view) {
     const pick = (label, key, list, none) => h('div', {}, h('label', {}, label), h('select', { onchange: (e) => (s[key] = e.target.value) }, none && h('option', { value: '' }, none),
       [...new Set([s[key], ...list].filter(Boolean))].map((m) => h('option', { value: m, selected: m === s[key] }, m))));
     const name = h('input', { value: p.name, placeholder: 'Name of the new preset' });
-    return h('div', { class: 'panel' }, name,
-      h('div', { class: 'row' }, pick('Checkpoint', 'checkpoint', models.checkpoints), pick('LoRA', 'lora', models.loras, 'none')),
+    return h('details', { class: 'panel', open: !p.id }, h('summary', {}, p.id ? `${p.name}: ${settingsText(s)}` : 'New preset'), h('label', {}, 'Name'), name,
+      pick('Checkpoint', 'checkpoint', models.checkpoints), pick('LoRA', 'lora', models.loras, 'none'),
       h('div', { class: 'row' }, field('Steps', 'steps', 'number'), field('Width', 'width', 'number', { step: 16 }), field('Height', 'height', 'number', { step: 16 }), field('Seconds', 'seconds', 'number', { step: 0.5 })),
       h('div', { class: 'row' }, field('Sampler', 'sampler', 'text'), field('Scheduler', 'scheduler', 'text'),
         h('div', {}, h('label', {}, 'Reference size'), h('select', { onchange: (e) => (s.ref_size = e.target.value) }, ['match', 'max'].map((v) => h('option', { value: v, selected: v === s.ref_size }, v === 'match' ? 'match the video (fast)' : 'full (slower, closer likeness)'))))),
@@ -261,7 +260,7 @@ async function viewSettings(view) {
         p.id ? h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!confirm('Delete this preset?')) return; await api('DELETE', '/api/presets/' + p.id); go('settings'); }) }, 'Delete') : null));
   };
   const template = state.presets[0]?.settings || { checkpoint: models.checkpoints[0] || '', lora: '', steps: 8, sampler: 'res_multistep', scheduler: 'simple', width: 768, height: 1024, seconds: 5, sparse: true, tau: 1.3, ref_size: 'match' };
-  view.append(h('h2', {}, 'Presets'), ...state.presets.map(form), h('h2', {}, 'New preset'), form({ id: 0, name: '', settings: template }));
+  view.append(h('h2', {}, 'Settings presets'), h('div', { class: 'dim', style: 'margin-bottom:10px' }, 'Tap a preset to change it.'), ...state.presets.map(form), form({ id: 0, name: '', settings: template }));
 }
 
 go('create');
