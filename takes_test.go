@@ -100,12 +100,18 @@ func fakeComfy(t *testing.T) *httptest.Server {
 			w.Write([]byte("{}"))
 			return
 		}
-		w.Write([]byte(`{"job1":{"status":{"status_str":"success"},"outputs":{"save":{"images":[{"filename":"x.mp4","subfolder":"takes","type":"output"}]}}}}`))
+		w.Write([]byte(`{"job1":{"status":{"status_str":"success"},"outputs":{"save":{"images":[{"filename":"x.mp4","subfolder":"takes","type":"output"}]},"save_still":{"images":[{"filename":"x.png","subfolder":"takes","type":"output"}]}}}}`))
 	})
 	mux.HandleFunc("/queue", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"queue_running":[[0,"job1"]],"queue_pending":[]}`))
 	})
-	mux.HandleFunc("/view", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("video")) })
+	mux.HandleFunc("/view", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("filename") == "x.png" {
+			w.Write([]byte("still"))
+			return
+		}
+		w.Write([]byte("video"))
+	})
 	return httptest.NewServer(mux)
 }
 
@@ -152,6 +158,9 @@ func TestOrderToFinishedTake(t *testing.T) {
 		if tk.Status == "done" {
 			if b, _ := os.ReadFile(filepath.Join(dir, "takes", tk.File)); string(b) != "video" {
 				t.Fatalf("clip not stored: %q", b)
+			}
+			if b, _ := os.ReadFile(filepath.Join(dir, "takes", stillName(tk.File))); string(b) != "still" {
+				t.Fatalf("still not stored: %q", b)
 			}
 			break
 		}

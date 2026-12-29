@@ -290,6 +290,7 @@ func (a *App) Routes() http.Handler {
 		}
 		if t.File != "" {
 			os.Remove(filepath.Join(a.Data, "takes", filepath.Base(t.File)))
+			os.Remove(filepath.Join(a.Data, "takes", stillName(filepath.Base(t.File))))
 		}
 		return ok, a.Store.DeleteTake(t.ID)
 	})

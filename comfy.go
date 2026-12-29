@@ -170,6 +170,11 @@ func (c *Comfy) Graph(t *Take, refs []Ref) map[string]node {
 	g["video"] = n("VAEDecode", map[string]any{"samples": link("sample", 0), "vae": link("vae", 0)})
 	g["audio"] = n("VAEDecodeAudio", map[string]any{"samples": link("sample", 0), "vae": link("avae", 0)})
 	g["clip_out"] = n("CreateVideo", map[string]any{"images": link("video", 0), "audio": link("audio", 0), "fps": 24.0})
+	// A small still for the library: phones show no frame of a video before it plays.
+	tw := 240
+	g["frame"] = n("ImageFromBatch", map[string]any{"image": link("video", 0), "batch_index": 12, "length": 1})
+	g["small"] = n("ImageScale", map[string]any{"image": link("frame", 0), "upscale_method": "area", "width": tw, "height": tw * s.Height / s.Width, "crop": "disabled"})
+	g["save_still"] = n("SaveImage", map[string]any{"images": link("small", 0), "filename_prefix": fmt.Sprintf("takes/still_%06d", t.ID)})
 	g["save"] = n("SaveVideo", map[string]any{"video": link("clip_out", 0), "filename_prefix": fmt.Sprintf("takes/take_%06d", t.ID), "format": "auto", "codec": "auto"})
 	return g
 }
@@ -235,6 +240,7 @@ type Result struct {
 	Done, Known     bool
 	Err             string
 	File, Subfolder string
+	Still, StillDir string
 }
 
 // Check asks ComfyUI about a job. Known is false when ComfyUI has neither
@@ -256,9 +262,13 @@ func (c *Comfy) Check(ctx context.Context, id string) (*Result, error) {
 	}
 	if h, ok := hist[id]; ok {
 		r := &Result{Done: true, Known: true}
-		for _, o := range h.Outputs {
+		for id, o := range h.Outputs {
 			for _, f := range o.Images {
-				r.File, r.Subfolder = f.Filename, f.Subfolder
+				if id == "save_still" {
+					r.Still, r.StillDir = f.Filename, f.Subfolder
+				} else {
+					r.File, r.Subfolder = f.Filename, f.Subfolder
+				}
 			}
 		}
 		if h.Status.Str != "success" || r.File == "" {
@@ -288,9 +298,9 @@ func (c *Comfy) Check(ctx context.Context, id string) (*Result, error) {
 	return &Result{}, nil
 }
 
-// Fetch copies a finished clip from ComfyUI to dst.
-func (c *Comfy) Fetch(ctx context.Context, r *Result, dst string) error {
-	q := url.Values{"filename": {r.File}, "subfolder": {r.Subfolder}, "type": {"output"}}
+// Fetch copies a finished file from ComfyUI's output folder to dst.
+func (c *Comfy) Fetch(ctx context.Context, file, subfolder, dst string) error {
+	q := url.Values{"filename": {file}, "subfolder": {subfolder}, "type": {"output"}}
 	req, _ := http.NewRequestWithContext(ctx, "GET", c.URL+"/view?"+q.Encode(), nil)
 	resp, err := c.client().Do(req)
 	if err != nil {
@@ -298,7 +308,7 @@ func (c *Comfy) Fetch(ctx context.Context, r *Result, dst string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("fetching the clip: %s", resp.Status)
+		return fmt.Errorf("fetching %s: %s", file, resp.Status)
 	}
 	tmp := dst + ".part"
 	f, err := os.Create(tmp)

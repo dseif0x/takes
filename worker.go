@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -56,6 +57,9 @@ func (w *Worker) Run(ctx context.Context) {
 		}
 	}
 }
+
+// stillName is the preview picture that belongs to a clip.
+func stillName(clip string) string { return strings.TrimSuffix(clip, ".mp4") + ".png" }
 
 func (w *Worker) make(ctx context.Context, t *Take) (string, error) {
 	if err := w.Comfy.Wake(ctx); err != nil {
@@ -112,8 +116,13 @@ func (w *Worker) make(ctx context.Context, t *Take) (string, error) {
 			return "", fmt.Errorf("%s", r.Err)
 		}
 		file := fmt.Sprintf("take_%06d.mp4", t.ID)
-		if err := w.Comfy.Fetch(ctx, r, filepath.Join(w.Data, "takes", file)); err != nil {
+		if err := w.Comfy.Fetch(ctx, r.File, r.Subfolder, filepath.Join(w.Data, "takes", file)); err != nil {
 			return "", err
+		}
+		if r.Still != "" { // the clip counts; a missing still only costs the preview
+			if err := w.Comfy.Fetch(ctx, r.Still, r.StillDir, filepath.Join(w.Data, "takes", stillName(file))); err != nil {
+				log.Printf("take %d: still: %v", t.ID, err)
+			}
 		}
 		return file, nil
 	}

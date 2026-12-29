@@ -123,7 +123,7 @@ async function viewCreate(view) {
 function takeCard(t) {
   const badge = t.rating > 0 ? '★' : t.rating < 0 ? '✕' : '';
   const body = t.status === 'done'
-    ? h('video', { src: `/media/takes/${t.file}#t=0.5`, preload: 'metadata', muted: '', playsinline: '' })
+    ? h('img', { src: `/media/takes/${t.file.replace(/\.mp4$/, '.png')}`, loading: 'lazy', alt: '', onerror: (e) => e.target.replaceWith(h('video', { src: `/media/takes/${t.file}#t=0.5`, preload: 'metadata', muted: '', playsinline: '' })) })
     : h('div', { class: 'ph' + (t.status === 'failed' ? ' err' : '') }, t.status === 'queued' ? 'waiting' : t.status === 'running' ? 'being made…' : 'failed');
   return h('div', { class: 'card', onclick: () => go('library', t.id) }, body, badge && h('div', { class: 'badge' }, badge),
     h('div', { class: 'meta' }, `#${t.id} ${t.people || 'no cast'}${t.compare ? ' · ' + t.label : ''}`));
@@ -164,7 +164,7 @@ async function viewTake(view, id) {
   const names = (r) => [item(r.character)?.name || 'deleted character', r.outfit && ('wearing ' + (item(r.outfit)?.name || 'a deleted outfit')), r.voice && ('voice ' + (item(r.voice)?.name || 'deleted'))].filter(Boolean).join(', ');
   const rate = (v) => guard(async () => { await api('POST', `/api/takes/${id}/rate`, { rating: t.rating === v ? 0 : v }); go('library', id); });
   const note = h('input', { value: t.note, placeholder: 'note on this take' });
-  const left = t.status === 'done' ? h('video', { src: `/media/takes/${t.file}`, controls: '', loop: '', playsinline: '', autoplay: '' })
+  const left = t.status === 'done' ? h('video', { src: `/media/takes/${t.file}`, poster: `/media/takes/${t.file.replace(/\.mp4$/, '.png')}`, style: `aspect-ratio:${t.settings.width}/${t.settings.height}`, controls: '', loop: '', playsinline: '', autoplay: '' })
     : h('div', { class: 'panel' + (t.status === 'failed' ? ' err' : '') }, t.status === 'failed' ? t.error : t.status === 'running' ? 'Being made…' : 'Waiting in the queue.');
   view.append(h('button', { class: 'btn small', onclick: () => go('library') }, '← Library'),
     h('div', { class: 'detail', style: 'margin-top:12px' }, h('div', {}, left,
@@ -188,7 +188,7 @@ async function viewTake(view, id) {
     const pair = r.takes.reverse();
     const verdict = h('input', { placeholder: 'e.g. no visible difference, sparse is faster' });
     view.append(h('div', { class: 'panel', style: 'margin-top:16px' }, h('h2', { style: 'margin-top:0' }, 'Same seed, different settings'),
-      h('div', { class: 'pair' }, pair.map((p) => h('div', {}, p.file ? h('video', { src: `/media/takes/${p.file}`, controls: '', loop: '', muted: '', playsinline: '' }) : h('div', { class: 'dim' }, p.status),
+      h('div', { class: 'pair' }, pair.map((p) => h('div', {}, p.file ? h('video', { src: `/media/takes/${p.file}`, poster: `/media/takes/${p.file.replace(/\.mp4$/, '.png')}`, style: `aspect-ratio:${p.settings.width}/${p.settings.height}`, controls: '', loop: '', muted: '', playsinline: '' }) : h('div', { class: 'dim' }, p.status),
         h('div', { class: 'dim' }, `#${p.id} ${p.label}${p.gen_seconds ? ` · ${Math.round(p.gen_seconds / 6) / 10} min` : ''}`)))),
       h('label', {}, 'What did you see?'), verdict, h('button', { class: 'btn', style: 'margin-top:8px', onclick: guard(async () => {
         if (!verdict.value.trim()) return;
