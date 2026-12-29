@@ -55,7 +55,8 @@ function icon(name) {
 const state = { items: [], presets: [], counts: {} };
 const draft = JSON.parse(localStorage.getItem('takes.draft') || 'null') || { scene: '', cast: [], preset: 0, count: 4, compare: 0, seed: '' };
 const saveDraft = () => localStorage.setItem('takes.draft', JSON.stringify(draft));
-const filter = { q: '', item: 0, show: '' };
+const filter = Object.assign({ q: '', item: 0, show: '' }, JSON.parse(localStorage.getItem('takes.filter') || 'null'));
+const saveFilter = () => localStorage.setItem('takes.filter', JSON.stringify(filter));
 const kinds = { character: 'Characters', outfit: 'Outfits', voice: 'Voices' };
 const byKind = (k) => state.items.filter((i) => i.kind === k);
 const item = (id) => state.items.find((i) => i.id === id);
@@ -76,7 +77,7 @@ function showStatus() {
 const tabs = { create: ['New', viewCreate], library: ['Library', viewLibrary], cast: ['Cast', viewCast], playbook: ['Playbook', viewPlaybook], settings: ['Settings', viewSettings] };
 let current = 'create', pollTimer;
 function go(name, arg) {
-  current = name; clearInterval(pollTimer);
+  current = name; clearInterval(pollTimer); localStorage.setItem('takes.tab', name);
   $('#tabs').replaceChildren(...Object.entries(tabs).map(([k, [label]]) => h('button', { class: k === name ? 'on' : '', onclick: () => go(k) }, icon(k), label)));
   const view = h('main', { id: 'view' });
   $('#view').replaceWith(view); window.scrollTo(0, 0);
@@ -164,12 +165,13 @@ function takeCard(t) {
 async function viewLibrary(view, id) {
   if (id) return viewTake(view, id);
   await refresh();
+  if (filter.item && !item(filter.item)) filter.item = 0;
   const grid = h('div', { class: 'grid' });
   const more = h('div', { style: 'margin-top:16px' });
   const total = h('span', {});
   let shown = 0;
   const load = guard(async (reset) => {
-    if (reset) shown = 0;
+    if (reset) { shown = 0; saveFilter(); }
     const p = new URLSearchParams({ q: filter.q, limit: 60, offset: shown });
     if (filter.item) p.set('item', filter.item);
     if (filter.show === 'keep') p.set('rating', 1); else if (filter.show === 'open') p.set('rating', 0); else if (filter.show) p.set('status', filter.show);
@@ -326,4 +328,4 @@ async function viewSettings(view) {
   view.append(head('Settings', 'Presets decide model, size, length and speed of a take.'), ...state.presets.map(form), form({ id: 0, name: '', settings: template }));
 }
 
-go('create');
+go(tabs[localStorage.getItem('takes.tab')] ? localStorage.getItem('takes.tab') : 'create');
