@@ -157,7 +157,11 @@ func (c *Comfy) Graph(t *Take, refs []Ref) map[string]node {
 	g["r2v"] = n("MiniMaxH3ReferenceToVideo", r2v)
 	model := link("unet", 0)
 	if s.Lora != "" {
-		g["lora"] = n("LoraLoaderModelOnly", map[string]any{"model": model, "lora_name": s.Lora, "strength_model": 1.0})
+		strength := s.LoraStrength
+		if strength <= 0 {
+			strength = 1 // takes made before the setting existed
+		}
+		g["lora"] = n("LoraLoaderModelOnly", map[string]any{"model": model, "lora_name": s.Lora, "strength_model": strength})
 		model = link("lora", 0)
 	}
 	if s.Sparse {

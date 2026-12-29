@@ -36,17 +36,18 @@ type Role struct {
 
 // Settings are the generation settings of a take.
 type Settings struct {
-	Checkpoint string  `json:"checkpoint"`
-	Lora       string  `json:"lora"`
-	Steps      int     `json:"steps"`
-	Sampler    string  `json:"sampler"`
-	Scheduler  string  `json:"scheduler"`
-	Width      int     `json:"width"`
-	Height     int     `json:"height"`
-	Seconds    float64 `json:"seconds"`
-	Sparse     bool    `json:"sparse"`
-	Tau        float64 `json:"tau"`
-	RefSize    string  `json:"ref_size"`
+	Checkpoint   string  `json:"checkpoint"`
+	Lora         string  `json:"lora"`
+	LoraStrength float64 `json:"lora_strength"` // 0 means full strength
+	Steps        int     `json:"steps"`
+	Sampler      string  `json:"sampler"`
+	Scheduler    string  `json:"scheduler"`
+	Width        int     `json:"width"`
+	Height       int     `json:"height"`
+	Seconds      float64 `json:"seconds"`
+	Sparse       bool    `json:"sparse"`
+	Tau          float64 `json:"tau"`
+	RefSize      string  `json:"ref_size"`
 }
 
 // Post says what to do to a finished clip. A take with Post set is made

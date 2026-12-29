@@ -121,7 +121,7 @@ window.addEventListener('hashchange', render);
 
 // ---------- New scene ----------
 function settingsText(s) {
-  return `${s.checkpoint.replace(/\.safetensors$/, '')}${s.lora ? ' + LoRA' : ''}, ${s.steps} steps, ${s.width}×${s.height}, ${s.seconds} s${s.sparse ? ', sparse attention' : ''}`;
+  return `${s.checkpoint.replace(/\.safetensors$/, '')}${s.lora ? ' + LoRA' + (s.lora_strength && s.lora_strength !== 1 ? ' ' + s.lora_strength : '') : ''}, ${s.steps} steps, ${s.width}×${s.height}, ${s.seconds} s${s.sparse ? ', sparse attention' : ''}`;
 }
 async function viewCreate(view) {
   await refresh();
@@ -390,13 +390,15 @@ async function viewSettings(view) {
   await refresh();
   const models = await api('GET', '/api/models').catch((e) => { toast(e.message, true); return { checkpoints: [], loras: [] }; });
   const form = (p) => {
-    const s = { ...p.settings };
+    const s = { lora_strength: 1, ...p.settings };
+    if (!s.lora_strength) s.lora_strength = 1;
     const field = (label, key, type, extra) => h('div', {}, h('label', {}, label), h('input', { type, value: s[key], ...extra, oninput: (e) => (s[key] = type === 'number' ? +e.target.value : e.target.value) }));
     const pick = (label, key, list, none) => h('div', {}, h('label', {}, label), h('select', { onchange: (e) => (s[key] = e.target.value) }, none && h('option', { value: '' }, none),
       [...new Set([s[key], ...list].filter(Boolean))].map((m) => h('option', { value: m, selected: m === s[key] }, m))));
     const name = h('input', { value: p.name, placeholder: 'Name of the new preset' });
     return h('details', { class: 'panel' }, h('summary', {}, p.id ? h('div', {}, h('b', {}, p.name), h('div', { class: 'dim' }, settingsText(s))) : h('b', {}, '+ New preset')), h('label', {}, 'Name'), name,
-      pick('Checkpoint', 'checkpoint', models.checkpoints), pick('LoRA', 'lora', models.loras, 'none'),
+      pick('Checkpoint', 'checkpoint', models.checkpoints),
+      h('div', { class: 'row' }, pick('LoRA', 'lora', models.loras, 'none'), field('LoRA strength', 'lora_strength', 'number', { step: 0.05, min: 0.05, max: 2 })),
       h('div', { class: 'row' }, field('Steps', 'steps', 'number'), field('Width', 'width', 'number', { step: 16 }), field('Height', 'height', 'number', { step: 16 }), field('Seconds', 'seconds', 'number', { step: 0.5 })),
       h('div', { class: 'row' }, field('Sampler', 'sampler', 'text'), field('Scheduler', 'scheduler', 'text'),
         h('div', {}, h('label', {}, 'Reference size'), h('select', { onchange: (e) => (s.ref_size = e.target.value) }, ['match', 'max'].map((v) => h('option', { value: v, selected: v === s.ref_size }, v === 'match' ? 'match the video (fast)' : 'full (slower, closer likeness)'))))),
@@ -405,7 +407,7 @@ async function viewSettings(view) {
         h('button', { class: 'btn main fit', onclick: guard(async () => { await api('POST', '/api/presets', { id: p.id, name: name.value, settings: s }); toast('Saved'); go('settings'); }) }, p.id ? 'Save' : 'Add preset'),
         p.id ? h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!await ask('Delete this preset?')) return; await api('DELETE', '/api/presets/' + p.id); go('settings'); }) }, 'Delete') : null));
   };
-  const template = state.presets[0]?.settings || { checkpoint: models.checkpoints[0] || '', lora: '', steps: 8, sampler: 'res_multistep', scheduler: 'simple', width: 768, height: 1024, seconds: 5, sparse: true, tau: 1.3, ref_size: 'match' };
+  const template = state.presets[0]?.settings || { checkpoint: models.checkpoints[0] || '', lora: '', lora_strength: 1, steps: 8, sampler: 'res_multistep', scheduler: 'simple', width: 768, height: 1024, seconds: 5, sparse: true, tau: 1.3, ref_size: 'match' };
   view.append(head('Settings', 'Presets decide model, size, length and speed of a take.'), ...state.presets.map(form), form({ id: 0, name: '', settings: template }));
 }
 

@@ -71,6 +71,9 @@ func TestGraph(t *testing.T) {
 	if m := g["sched"]["inputs"].(map[string]any)["model"].([]any); m[0] != "sparse" {
 		t.Errorf("scheduler model %v", m)
 	}
+	if v := g["lora"]["inputs"].(map[string]any)["strength_model"]; v != 1.0 {
+		t.Fatalf("lora strength %v", v)
+	}
 	if m := g["sparse"]["inputs"].(map[string]any)["model"].([]any); m[0] != "lora" {
 		t.Errorf("sparse model %v", m)
 	}

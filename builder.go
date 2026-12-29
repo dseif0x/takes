@@ -142,6 +142,9 @@ func (s *Settings) Normalize() error {
 	if s.Scheduler == "" {
 		s.Scheduler = "simple"
 	}
+	if s.LoraStrength <= 0 || s.LoraStrength > 2 {
+		s.LoraStrength = 1
+	}
 	if s.Tau <= 0 {
 		s.Tau = 1.3
 	}
