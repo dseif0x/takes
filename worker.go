@@ -71,7 +71,7 @@ func (w *Worker) make(ctx context.Context, t *Take) (string, error) {
 			id = "" // ComfyUI lost the job: make it again
 		}
 	}
-	if id == "" && t.Post != nil {
+	if id == "" && t.Post != nil && !t.Post.Upscale { // a bigger version is made anew, see Graph
 		src, err := w.Store.Take(t.Parent)
 		if err != nil || src.File == "" {
 			return "", fmt.Errorf("the clip this was to be made from is gone")

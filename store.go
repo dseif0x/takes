@@ -52,15 +52,20 @@ type Settings struct {
 // Post says what to do to a finished clip. A take with Post set is made
 // from its parent's clip instead of from a prompt.
 type Post struct {
-	Upscale bool `json:"upscale"` // twice the size
-	Smooth  bool `json:"smooth"`  // twice the frames (48 fps)
-	Grade   bool `json:"grade"`   // a little more contrast and sharpness
+	Upscale bool    `json:"upscale"`         // bigger, with a second sampling pass that adds detail
+	Scale   float64 `json:"scale,omitempty"` // 1.5 or 2
+	Smooth  bool    `json:"smooth"`          // twice the frames (48 fps)
+	Grade   bool    `json:"grade"`           // a little more contrast and sharpness
 }
 
 func (p Post) Label() string {
 	var parts []string
 	if p.Upscale {
-		parts = append(parts, "2× size")
+		if p.Scale == 1.5 {
+			parts = append(parts, "1.5× size")
+		} else {
+			parts = append(parts, "2× size")
+		}
 	}
 	if p.Smooth {
 		parts = append(parts, "48 fps")

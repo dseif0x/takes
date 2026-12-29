@@ -91,8 +91,14 @@ func fakeComfy(t *testing.T) *httptest.Server {
 		}
 		json.NewDecoder(r.Body).Decode(&b)
 		if b.Prompt["load"] != nil {
-			if b.Prompt["up"] == nil || b.Prompt["interp"] != nil {
-				t.Errorf("rework job has the wrong steps")
+			if b.Prompt["sharpen"] == nil || b.Prompt["up"] != nil || b.Prompt["interp"] != nil {
+				t.Errorf("grade job has the wrong steps")
+			}
+		} else if up := b.Prompt["up"]; up != nil {
+			// 768x1040 times 1.5, on the 32 grid; the last quarter of 8 steps again
+			in, tail := up["inputs"].(map[string]any), b.Prompt["tail"]["inputs"].(map[string]any)
+			if (in["width"] != 1152.0 || in["height"] != 1568.0) && (in["width"] != 1536.0 || in["height"] != 2080.0) || tail["step"] != 6.0 || b.Prompt["img0"] == nil {
+				t.Errorf("bigger job is wrong: %v %v", in, tail)
 			}
 		} else if b.Prompt["img0"] == nil {
 			t.Errorf("job without the reference picture")
@@ -177,8 +183,17 @@ func TestOrderToFinishedTake(t *testing.T) {
 	rec = call("POST", fmt.Sprintf("/api/takes/%d/post", made[0].ID), `{"upscale":true}`)
 	var copyOf Take
 	json.Unmarshal(rec.Body.Bytes(), &copyOf)
-	if rec.Code != 200 || copyOf.Parent != made[0].ID || copyOf.Label != "2× size" {
+	if rec.Code != 200 || copyOf.Parent != made[0].ID || copyOf.Label != "1.5× size" {
 		t.Fatalf("rework: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("POST", fmt.Sprintf("/api/takes/%d/post", made[0].ID), `{"upscale":true,"scale":2,"smooth":true}`); !strings.Contains(rec.Body.String(), `"label":"2× size, 48 fps"`) {
+		t.Errorf("rework at 2x: %s", rec.Body)
+	}
+	if rec := call("POST", fmt.Sprintf("/api/takes/%d/post", made[0].ID), `{"grade":true}`); rec.Code != 200 {
+		t.Errorf("grade only: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("POST", fmt.Sprintf("/api/takes/%d/post", copyOf.ID), `{"upscale":true}`); rec.Code != 400 {
+		t.Errorf("bigger from a reworked clip: %d", rec.Code)
 	}
 	if rec := call("POST", fmt.Sprintf("/api/takes/%d/post", made[0].ID), `{}`); rec.Code != 400 {
 		t.Errorf("rework with nothing picked: %d", rec.Code)

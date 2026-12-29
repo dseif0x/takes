@@ -60,7 +60,7 @@ func main() {
 		Text:         env("H3_TEXT_ENCODER", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"),
 		VAE:          env("H3_VIDEO_VAE", "minimax_h3_video_vae_int8_convrot.safetensors"),
 		AudioVAE:     env("H3_AUDIO_VAE", "minimax_h3_audio_vae_fp32.safetensors"),
-		Upscaler:     env("POST_UPSCALE_MODEL", "2xNomosUni_span_multijpg.safetensors"),
+		Upscaler:     env("H3_LATENT_UPSCALER", "minimax_h3_latent_upscaler_3d_v1_bf16.safetensors"),
 		Interpolator: env("POST_INTERPOLATION_MODEL", "rife_v4.26.safetensors"),
 	}
 	app := &App{Store: store, Comfy: comfy, Data: media, Token: os.Getenv("MCP_TOKEN")}
@@ -456,6 +456,7 @@ const maxPostBytes = 24 << 30
 // PostProcess queues a reworked copy of a finished clip: bigger, smoother,
 // graded. The copy is a take of its own that remembers where it came from.
 func (a *App) PostProcess(id int64, p Post) (*Take, error) {
+	scale := p.Scale
 	if !p.Upscale && !p.Smooth && !p.Grade {
 		return nil, fmt.Errorf("pick at least one of upscale, smooth, grade")
 	}
@@ -466,16 +467,28 @@ func (a *App) PostProcess(id int64, p Post) (*Take, error) {
 	if src.Status != "done" {
 		return nil, fmt.Errorf("this take has no clip yet")
 	}
-	if src.Post != nil && (src.Post.Upscale && p.Upscale || src.Post.Smooth && p.Smooth) {
-		return nil, fmt.Errorf("this clip was already made bigger or smoother; start from the original take")
+	if p.Upscale && src.Post != nil {
+		return nil, fmt.Errorf("a bigger version is made from the original take, not from a reworked clip")
+	}
+	if src.Post != nil && src.Post.Smooth && p.Smooth {
+		return nil, fmt.Errorf("this clip was already made smoother; start from the original take")
+	}
+	if p.Scale = 0; p.Upscale {
+		// 1.5 unless 2 is asked for
+		if p.Scale = 1.5; scale == 2 {
+			p.Scale = 2
+		}
 	}
 	s := src.Settings
 	frames, w, h := int64(Frames(s.Seconds)), int64(s.Width), int64(s.Height)
 	if src.Post != nil && src.Post.Smooth || p.Smooth {
 		frames *= 2
 	}
-	if src.Post != nil && src.Post.Upscale || p.Upscale {
+	if src.Post != nil && src.Post.Upscale {
 		w, h = w*2, h*2
+	}
+	if p.Upscale {
+		w, h = int64(scaled(s.Width, p.Scale)), int64(scaled(s.Height, p.Scale))
 	}
 	if frames*w*h*12 > maxPostBytes {
 		return nil, fmt.Errorf("too large to rework in one go (%d frames at %d×%d); pick fewer steps", frames, w, h)

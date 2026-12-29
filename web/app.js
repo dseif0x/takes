@@ -187,7 +187,7 @@ async function viewCreate(view) {
 }
 
 // ---------- Library ----------
-const postTags = (p) => p ? [p.upscale && '2×', p.smooth && '48 fps', p.grade && 'graded'].filter(Boolean) : [];
+const postTags = (p) => p ? [p.upscale && (p.scale === 1.5 ? '1.5×' : '2×'), p.smooth && '48 fps', p.grade && 'graded'].filter(Boolean) : [];
 function takeCard(t) {
   const body = t.status === 'done'
     ? h('img', { src: still(t.file), loading: 'lazy', alt: '', onerror: (e) => e.target.replaceWith(h('video', { src: `/media/takes/${t.file}#t=0.5`, preload: 'metadata', muted: '', playsinline: '' })) })
@@ -245,15 +245,20 @@ async function viewTake(view, id) {
     : h('div', { class: 'wait' + (t.status === 'failed' ? ' err' : '') }, t.status === 'failed' ? t.error : t.status === 'running' ? 'Being made…' : 'Waiting in the queue.'));
 
   // Rework: a second pass over the finished clip.
-  const want = { upscale: false, smooth: false, grade: false };
+  const want = { scale: 0, smooth: false, grade: false };
   const tools = h('div', { class: 'tools' });
   const start = h('button', { class: 'btn main', style: 'margin-top:10px', disabled: true, onclick: guard(async () => {
-    const n = await api('POST', `/api/takes/${id}/post`, want); toast('Rework queued'); go('library', n.id);
+    const n = await api('POST', `/api/takes/${id}/post`, { upscale: !!want.scale, scale: want.scale, smooth: want.smooth, grade: want.grade }); toast('Rework queued'); go('library', n.id);
   }) }, 'Make this version');
+  const size = (by) => `${Math.max(32, Math.round(t.settings.width * by / 32) * 32)}×${Math.max(32, Math.round(t.settings.height * by / 32) * 32)}`;
   const drawTools = () => {
-    tools.replaceChildren(...[['upscale', 'Twice the size', `${t.settings.width * 2}×${t.settings.height * 2}, sharper detail`], ['smooth', 'Smoother motion', '48 instead of 24 frames a second'], ['grade', 'Colour grade', 'a little more contrast and bite']].map(([k, title, sub]) =>
-      h('button', { class: 'tool' + (want[k] ? ' on' : ''), disabled: !!post[k] && k !== 'grade', onclick: () => { want[k] = !want[k]; drawTools(); } }, h('b', {}, title), h('span', {}, post[k] && k !== 'grade' ? 'already done' : sub))));
-    start.disabled = !(want.upscale || want.smooth || want.grade);
+    const tool = (on, off, title, sub, flip) => h('button', { class: 'tool' + (on ? ' on' : ''), disabled: !!off, onclick: () => { flip(); drawTools(); } }, h('b', {}, title), h('span', {}, off || sub));
+    tools.replaceChildren(
+      tool(want.scale === 1.5, t.post && 'from the original take only', '1.5× size', `${size(1.5)}, the quick one`, () => (want.scale = want.scale === 1.5 ? 0 : 1.5)),
+      tool(want.scale === 2, t.post && 'from the original take only', '2× size', `${size(2)}, for keepers`, () => (want.scale = want.scale === 2 ? 0 : 2)),
+      tool(want.smooth, post.smooth && 'already done', 'Smoother motion', '48 instead of 24 frames a second', () => (want.smooth = !want.smooth)),
+      tool(want.grade, '', 'Colour grade', 'a little more contrast and bite', () => (want.grade = !want.grade)));
+    start.disabled = !(want.scale || want.smooth || want.grade);
   };
   drawTools();
 
@@ -271,7 +276,7 @@ async function viewTake(view, id) {
           h('span', { class: 'tag' }, t.created.replace('T', ' ').slice(0, 16) + ' UTC'), t.gen_seconds && h('span', { class: 'tag' }, 'made in ' + minutes(t.gen_seconds)), h('span', { class: 'tag' }, 'seed ' + t.seed)),
         t.parent ? h('div', { class: 'dim', style: 'margin-top:8px' }, 'A reworked version of ', link(`take #${t.parent}`, () => go('library', t.parent)), '.') : null,
         done && h('div', { class: 'panel', style: 'margin-top:16px' }, h('h3', {}, 'Rework'), tools,
-          h('div', { class: 'row', style: 'align-items:center' }, start, h('div', { class: 'dim', style: 'flex:3 1 200px; margin-top:10px' }, 'Makes a new take next to this one; a 5 second clip takes up to 3 minutes.'))),
+          h('div', { class: 'row', style: 'align-items:center' }, start, h('div', { class: 'dim', style: 'flex:3 1 200px; margin-top:10px' }, 'Makes a new take next to this one. A bigger size makes the take again with the same seed and adds a detail pass: much sharper, small details can shift, and it takes a few minutes longer than the take itself.'))),
         h('h3', {}, 'Cast'), t.cast.length ? t.cast.map((r) => h('div', {}, names(r))) : h('div', { class: 'dim' }, 'no references'),
         h('h3', {}, 'Settings'), h('div', {}, (t.label ? t.label + ': ' : '') + settingsText(t.settings)),
         h('h3', {}, 'Prompt'), h('pre', { class: 'prompt' }, t.prompt),

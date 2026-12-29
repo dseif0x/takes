@@ -22,7 +22,7 @@ type Comfy struct {
 	URL, WakeURL string
 	Text, VAE    string // text encoder and video VAE file names
 	AudioVAE     string
-	Upscaler     string // 2x model in upscale_models
+	Upscaler     string // the model's latent upscaler, in latent_upscale_models
 	Interpolator string // model in frame_interpolation
 	hc           *http.Client
 	lastWake     time.Time
@@ -169,54 +169,65 @@ func (c *Comfy) Graph(t *Take, refs []Ref) map[string]node {
 	g["guide"] = n("BasicGuider", map[string]any{"model": model, "conditioning": link("r2v", 0)})
 	g["sample"] = n("SamplerCustomAdvanced", map[string]any{"noise": link("noise", 0), "guider": link("guide", 0), "sampler": link("ks", 0),
 		"sigmas": link("sched", 0), "latent_image": link("r2v", 1)})
-	g["video"] = n("VAEDecode", map[string]any{"samples": link("sample", 0), "vae": link("vae", 0)})
+	latent := link("sample", 0)
+	if p := t.Post; p != nil && p.Upscale {
+		// Bigger: the model's own latent upscaler, then the last quarter of the steps again at the new size.
+		// That adds real detail (an image upscaler only sharpens) at the price of small changes.
+		again := max(1, s.Steps/4)
+		g["up_model"] = n("LatentUpscaleModelLoader", map[string]any{"model_name": c.Upscaler})
+		g["up"] = n("MiniMaxH3LatentUpscaleWithModel", map[string]any{"model": link("up_model", 0), "samples": latent,
+			"width": scaled(s.Width, p.Scale), "height": scaled(s.Height, p.Scale)})
+		g["tail"] = n("SplitSigmas", map[string]any{"sigmas": link("sched", 0), "step": s.Steps - again})
+		g["sample2"] = n("SamplerCustomAdvanced", map[string]any{"noise": link("noise", 0), "guider": link("guide", 0), "sampler": link("ks", 0),
+			"sigmas": link("tail", 1), "latent_image": link("up", 0)})
+		latent = link("sample2", 0)
+	}
+	g["video"] = n("VAEDecode", map[string]any{"samples": latent, "vae": link("vae", 0)})
 	g["audio"] = n("VAEDecodeAudio", map[string]any{"samples": link("sample", 0), "vae": link("avae", 0)})
-	g["clip_out"] = n("CreateVideo", map[string]any{"images": link("video", 0), "audio": link("audio", 0), "fps": 24.0})
-	// A small still for the library: phones show no frame of a video before it plays.
-	tw := 240
-	g["frame"] = n("ImageFromBatch", map[string]any{"image": link("video", 0), "batch_index": 12, "length": 1})
-	g["small"] = n("ImageScale", map[string]any{"image": link("frame", 0), "upscale_method": "area", "width": tw, "height": tw * s.Height / s.Width, "crop": "disabled"})
-	g["save_still"] = n("SaveImage", map[string]any{"images": link("small", 0), "filename_prefix": fmt.Sprintf("takes/still_%06d", t.ID)})
-	g["save"] = n("SaveVideo", map[string]any{"video": link("clip_out", 0), "filename_prefix": fmt.Sprintf("takes/take_%06d", t.ID), "format": "auto", "codec": "auto"})
+	c.finish(g, t, link("video", 0), link("audio", 0))
 	return g
 }
 
-// PostGraph builds the job that reworks a finished clip (src is its uploaded
-// name): grade at the original size, then double the frames, then double
-// the size. In that order the sharpening never sees the big frames (it
-// fails on large batches) and the interpolation runs on small ones.
+// scaled is a side length times the factor, on the 32 pixel grid the upscaler wants.
+func scaled(v int, by float64) int {
+	return max(32, int(float64(v)*by/32+0.5)*32)
+}
+
+// PostGraph is the job that reworks a finished clip without making it again.
 func (c *Comfy) PostGraph(t *Take, src string) map[string]node {
-	p, s := *t.Post, t.Settings
 	g := map[string]node{
 		"load":  n("LoadVideo", map[string]any{"file": src}),
 		"parts": n("GetVideoComponents", map[string]any{"video": link("load", 0)}),
 	}
-	img, fps := link("parts", 0), 24.0
-	if p.Grade {
+	c.finish(g, t, link("parts", 0), link("parts", 1))
+	return g
+}
+
+// finish adds what comes after the frames exist: grade, smoother motion, the still and the saved clip.
+func (c *Comfy) finish(g map[string]node, t *Take, img, audio []any) {
+	fps, s := 24.0, t.Settings
+	if p := t.Post; p != nil && p.Grade {
 		g["contrast"] = n("AdjustContrast", map[string]any{"images": img, "factor": 1.08})
-		g["sharpen"] = n("ImageSharpen", map[string]any{"image": link("contrast", 0), "sharpen_radius": 1, "sigma": 0.6, "alpha": 0.4})
-		img = link("sharpen", 0)
+		img = link("contrast", 0)
+		if !p.Upscale { // a bigger version is sharp already, and sharpening frames that large does not fit a 12 GB card
+			g["sharpen"] = n("ImageSharpen", map[string]any{"image": img, "sharpen_radius": 1, "sigma": 0.6, "alpha": 0.4})
+			img = link("sharpen", 0)
+		}
 	}
-	if p.Smooth {
+	if p := t.Post; p != nil && p.Smooth {
 		g["interp_model"] = n("FrameInterpolationModelLoader", map[string]any{"model_name": c.Interpolator})
 		g["interp"] = n("FrameInterpolate", map[string]any{"interp_model": link("interp_model", 0), "images": img, "multiplier": 2})
 		img, fps = link("interp", 0), 48.0
 	}
-	if p.Upscale {
-		g["up_model"] = n("UpscaleModelLoader", map[string]any{"model_name": c.Upscaler})
-		g["up"] = n("ImageUpscaleWithModel", map[string]any{"upscale_model": link("up_model", 0), "image": img})
-		img = link("up", 0)
-	}
+	// A small still for the library: phones show no frame of a video before it plays.
 	tw := 240
 	g["frame"] = n("ImageFromBatch", map[string]any{"image": img, "batch_index": 12, "length": 1})
 	g["small"] = n("ImageScale", map[string]any{"image": link("frame", 0), "upscale_method": "area", "width": tw, "height": tw * s.Height / s.Width, "crop": "disabled"})
 	g["save_still"] = n("SaveImage", map[string]any{"images": link("small", 0), "filename_prefix": fmt.Sprintf("takes/still_%06d", t.ID)})
-	g["clip_out"] = n("CreateVideo", map[string]any{"images": img, "audio": link("parts", 1), "fps": fps})
+	g["clip_out"] = n("CreateVideo", map[string]any{"images": img, "audio": audio, "fps": fps})
 	g["save"] = n("SaveVideo", map[string]any{"video": link("clip_out", 0), "filename_prefix": fmt.Sprintf("takes/take_%06d", t.ID), "format": "auto", "codec": "auto"})
-	return g
 }
 
-// Queue hands a job to ComfyUI and returns its id.
 func (c *Comfy) Queue(ctx context.Context, g map[string]node) (string, error) {
 	body, _ := json.Marshal(map[string]any{"prompt": g, "client_id": "takes"})
 	req, _ := http.NewRequestWithContext(ctx, "POST", c.URL+"/prompt", bytes.NewReader(body))
