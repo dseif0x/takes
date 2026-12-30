@@ -33,6 +33,7 @@ type App struct {
 	Comfy  *Comfy
 	Worker *Worker
 	Data   string
+	Clean  *Cleaner
 	Token  string // bearer token for /mcp; empty = open
 }
 
@@ -94,7 +95,13 @@ func main() {
 		Upscaler:     env("H3_LATENT_UPSCALER", "minimax_h3_latent_upscaler_3d_v1_bf16.safetensors"),
 		Interpolator: env("POST_INTERPOLATION_MODEL", "rife_v4.26.safetensors"),
 	}
-	app := &App{Store: store, Comfy: comfy, Data: media, Token: os.Getenv("MCP_TOKEN")}
+	app := &App{Store: store, Comfy: comfy, Data: media, Token: os.Getenv("MCP_TOKEN"),
+		Clean: &Cleaner{Media: media, Out: os.Getenv("COMFY_OUTPUT_DIR"), In: os.Getenv("COMFY_INPUT_DIR")}}
+	if ids, err := store.TakeIDs(); err != nil {
+		log.Printf("sync: %v", err)
+	} else {
+		go app.Clean.Sync(ids) // files of takes deleted earlier
+	}
 	app.Worker = &Worker{Store: store, Comfy: comfy, Data: media}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -319,11 +326,11 @@ func (a *App) Routes() http.Handler {
 		if t.Status == "running" {
 			return nil, fmt.Errorf("this take is being made right now")
 		}
-		if t.File != "" {
-			os.Remove(filepath.Join(a.Data, "takes", filepath.Base(t.File)))
-			os.Remove(filepath.Join(a.Data, "takes", stillName(filepath.Base(t.File))))
+		if err := a.Store.DeleteTake(t.ID); err != nil {
+			return nil, err
 		}
-		return ok, a.Store.DeleteTake(t.ID)
+		a.cleaner().Take(t.ID)
+		return ok, nil
 	})
 	return mux
 }
@@ -369,10 +376,13 @@ func (a *App) AddReference(it *Item, filename string, src io.Reader) (*Asset, er
 
 const maxReference = 64 << 20
 
-func (a *App) removeRefs(files []string) {
-	for _, f := range files {
-		os.Remove(filepath.Join(a.Data, "refs", filepath.Base(f)))
+func (a *App) removeRefs(files []string) { a.cleaner().Refs(files) }
+
+func (a *App) cleaner() *Cleaner {
+	if a.Clean == nil {
+		a.Clean = &Cleaner{Media: a.Data}
 	}
+	return a.Clean
 }
 
 func countRefs(refs []Ref, media string) int {

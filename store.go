@@ -522,6 +522,24 @@ func (s *Store) Rate(id int64, rating int, note *string) error {
 	return err
 }
 
+// TakeIDs is the set of takes that exist.
+func (s *Store) TakeIDs() (map[int64]bool, error) {
+	rows, err := s.db.Query(`SELECT id FROM takes`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}
+
 func (s *Store) DeleteTake(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM takes WHERE id = ?`, id)
 	return err

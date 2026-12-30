@@ -370,3 +370,49 @@ func TestOutOfMemory(t *testing.T) {
 		t.Error("a finished take must not be retried")
 	}
 }
+
+// Deleting a take removes its files everywhere, the sync removes what was
+// left by takes deleted earlier, and nothing else in ComfyUI's folders goes.
+func TestCleaner(t *testing.T) {
+	dir := t.TempDir()
+	c := &Cleaner{Media: filepath.Join(dir, "media"), Out: filepath.Join(dir, "out"), In: filepath.Join(dir, "in")}
+	put := func(names ...string) {
+		for _, n := range names {
+			os.MkdirAll(filepath.Dir(filepath.Join(dir, n)), 0o755)
+			os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644)
+		}
+	}
+	has := func(n string) bool { _, err := os.Stat(filepath.Join(dir, n)); return err == nil }
+	put("media/takes/take_000001.mp4", "media/takes/take_000001.png", "media/takes/take_000002.mp4", "media/takes/take_000003.mp4",
+		"media/refs/character_1_abc123.png",
+		"out/takes/take_000001_00001_.mp4", "out/takes/still_000001_00001_.png", "out/takes/take_000001_00002_.mp4",
+		"out/takes/take_000002_00001_.mp4", "out/takes/take_000003_00001_.mp4", "out/takes/still_000003_00001_.png",
+		"out/takes/my_own_render.mp4", "out/takes/take_000010_00001_.mp4", "out/ComfyUI_00001_.png", "out/other/take_000003_00001_.mp4",
+		"in/takes/take_000001.mp4", "in/takes/take_000003.mp4", "in/takes/character_1_abc123.png", "in/takes/voice_9_ffee00.wav", "in/takes/src.mp4", "in/example.png")
+	c.Take(1)
+	for _, n := range []string{"media/takes/take_000001.mp4", "media/takes/take_000001.png", "out/takes/take_000001_00001_.mp4", "out/takes/still_000001_00001_.png", "out/takes/take_000001_00002_.mp4", "in/takes/take_000001.mp4"} {
+		if has(n) {
+			t.Errorf("%s is still there after deleting take 1", n)
+		}
+	}
+	if !has("out/takes/take_000010_00001_.mp4") || !has("out/takes/take_000002_00001_.mp4") {
+		t.Error("deleting take 1 took files of other takes")
+	}
+	c.Sync(map[int64]bool{2: true, 10: true}) // take 3 was deleted earlier, voice 9 too
+	for _, n := range []string{"media/takes/take_000003.mp4", "out/takes/take_000003_00001_.mp4", "out/takes/still_000003_00001_.png", "in/takes/take_000003.mp4", "in/takes/voice_9_ffee00.wav"} {
+		if has(n) {
+			t.Errorf("%s survived the sync", n)
+		}
+	}
+	for _, n := range []string{"media/takes/take_000002.mp4", "media/refs/character_1_abc123.png", "out/takes/take_000002_00001_.mp4", "out/takes/take_000010_00001_.mp4",
+		"out/takes/my_own_render.mp4", "out/ComfyUI_00001_.png", "out/other/take_000003_00001_.mp4", "in/takes/character_1_abc123.png", "in/takes/src.mp4", "in/example.png"} {
+		if !has(n) {
+			t.Errorf("%s must not be removed", n)
+		}
+	}
+	c.Refs([]string{"character_1_abc123.png"})
+	if has("media/refs/character_1_abc123.png") || has("in/takes/character_1_abc123.png") {
+		t.Error("a deleted reference is still there")
+	}
+	(&Cleaner{Media: filepath.Join(dir, "media")}).Sync(map[int64]bool{}) // folders not mounted: must not fail
+}
