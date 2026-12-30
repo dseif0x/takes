@@ -35,10 +35,30 @@ type Role struct {
 }
 
 // Settings are the generation settings of a take.
+// Lora is one LoRA file and how strongly it is applied.
+type Lora struct {
+	Name     string  `json:"name"`
+	Strength float64 `json:"strength"`
+}
+
+// AllLoras is the list to apply, in order. Settings saved before there was a
+// list carry a single LoRA in the old fields.
+func (s Settings) AllLoras() []Lora {
+	if len(s.Loras) == 0 && s.Lora != "" {
+		st := s.LoraStrength
+		if st <= 0 {
+			st = 1
+		}
+		return []Lora{{s.Lora, st}}
+	}
+	return s.Loras
+}
+
 type Settings struct {
 	Checkpoint   string  `json:"checkpoint"`
-	Lora         string  `json:"lora"`
-	LoraStrength float64 `json:"lora_strength"` // 0 means full strength
+	Loras        []Lora  `json:"loras"`
+	Lora         string  `json:"lora,omitempty"`          // from before a preset could have several; see AllLoras
+	LoraStrength float64 `json:"lora_strength,omitempty"` // 0 means full strength
 	Steps        int     `json:"steps"`
 	Sampler      string  `json:"sampler"`
 	Scheduler    string  `json:"scheduler"`

@@ -142,9 +142,20 @@ func (s *Settings) Normalize() error {
 	if s.Scheduler == "" {
 		s.Scheduler = "simple"
 	}
-	if s.LoraStrength <= 0 || s.LoraStrength > 2 {
-		s.LoraStrength = 1
+	loras := []Lora{}
+	for _, l := range s.AllLoras() {
+		if l.Name = strings.TrimSpace(l.Name); l.Name == "" {
+			continue
+		}
+		if l.Strength <= 0 || l.Strength > 2 {
+			l.Strength = 1
+		}
+		loras = append(loras, l)
 	}
+	if len(loras) > 8 {
+		return fmt.Errorf("at most 8 LoRAs")
+	}
+	s.Loras, s.Lora, s.LoraStrength = loras, "", 0
 	if s.Tau <= 0 {
 		s.Tau = 1.3
 	}

@@ -120,8 +120,12 @@ function go(name, arg, replace) {
 window.addEventListener('hashchange', render);
 
 // ---------- New scene ----------
+// A preset's LoRAs; older presets carry a single one in lora / lora_strength.
+function lorasOf(s) {
+  return s.loras?.length ? s.loras : s.lora ? [{ name: s.lora, strength: s.lora_strength || 1 }] : [];
+}
 function settingsText(s) {
-  return `${s.checkpoint.replace(/\.safetensors$/, '')}${s.lora ? ' + LoRA' + (s.lora_strength && s.lora_strength !== 1 ? ' ' + s.lora_strength : '') : ''}, ${s.steps} steps, ${s.width}×${s.height}, ${s.seconds} s${s.sparse ? ', sparse attention' : ''}`;
+  return `${s.checkpoint.replace(/\.safetensors$/, '')}${lorasOf(s).map((l) => ' + ' + l.name.replace(/\.safetensors$/, '') + (l.strength !== 1 ? ' ×' + l.strength : '')).join('')}, ${s.steps} steps, ${s.width}×${s.height}, ${s.seconds} s${s.sparse ? ', sparse attention' : ''}`;
 }
 async function viewCreate(view) {
   await refresh();
@@ -392,33 +396,46 @@ async function viewSettings(view) {
   const picks = [];
   const hint = h('div', { class: 'dim', style: 'margin:0 2px 12px' }, 'Loading the model list…');
   api('GET', '/api/models').then((models) => {
+    Object.assign(known, models);
     for (const [sel, key] of picks) for (const m of models[key] || []) if (![...sel.options].some((o) => o.value === m)) sel.append(h('option', { value: m }, m));
     hint.remove();
   }).catch((e) => { hint.textContent = 'The model list could not be loaded: ' + e.message; });
-  const models = { checkpoints: [], loras: [] };
+  const models = { checkpoints: [], loras: [] }, known = { checkpoints: [], loras: [] }; // known: the list once it has arrived, for rows added later
   const form = (p) => {
-    const s = { lora_strength: 1, ...p.settings };
-    if (!s.lora_strength) s.lora_strength = 1;
+    const s = { ...p.settings, loras: lorasOf(p.settings).map((l) => ({ ...l })), lora: '', lora_strength: 0 };
     const field = (label, key, type, extra) => h('div', {}, h('label', {}, label), h('input', { type, value: s[key], ...extra, oninput: (e) => (s[key] = type === 'number' ? +e.target.value : e.target.value) }));
     const pick = (label, key, list, none) => {
       const sel = h('select', { onchange: (e) => (s[key] = e.target.value) }, none && h('option', { value: '' }, none),
         [...new Set([s[key], ...list].filter(Boolean))].map((m) => h('option', { value: m, selected: m === s[key] }, m)));
-      picks.push([sel, key === 'lora' ? 'loras' : 'checkpoints']);
+      picks.push([sel, 'checkpoints']);
       return h('div', {}, h('label', {}, label), sel);
     };
+    // LoRAs: any number, applied in order, each with its own strength.
+    const loraBox = h('div', { class: 'loras' });
+    const loraRow = (l) => {
+      const sel = h('select', { 'aria-label': 'LoRA file', onchange: (e) => (l.name = e.target.value) }, h('option', { value: '' }, 'choose a file'),
+        [...new Set([l.name, ...known.loras].filter(Boolean))].map((m) => h('option', { value: m, selected: m === l.name }, m)));
+      picks.push([sel, 'loras']);
+      const row = h('div', { class: 'lora' }, sel,
+        h('input', { type: 'number', 'aria-label': 'Strength', title: 'Strength', value: l.strength, step: 0.05, min: 0.05, max: 2, oninput: (e) => (l.strength = +e.target.value) }),
+        h('button', { class: 'btn fit', title: 'Remove this LoRA', 'aria-label': 'Remove this LoRA', onclick: () => { s.loras = s.loras.filter((x) => x !== l); row.remove(); } }, icon('x')));
+      return row;
+    };
+    loraBox.append(...s.loras.map(loraRow));
+    const addLora = h('button', { class: 'btn fit', onclick: () => { const l = { name: '', strength: 1 }; s.loras.push(l); loraBox.append(loraRow(l)); } }, icon('create'), ' Add a LoRA');
     const name = h('input', { value: p.name, placeholder: 'Name of the new preset' });
     return h('details', { class: 'panel' }, h('summary', {}, p.id ? h('div', {}, h('b', {}, p.name), h('div', { class: 'dim' }, settingsText(s))) : h('b', {}, '+ New preset')), h('label', {}, 'Name'), name,
       pick('Checkpoint', 'checkpoint', models.checkpoints),
-      h('div', { class: 'row' }, pick('LoRA', 'lora', models.loras, 'none'), field('LoRA strength', 'lora_strength', 'number', { step: 0.05, min: 0.05, max: 2 })),
+      h('label', {}, 'LoRAs and their strength'), loraBox, h('div', {}, addLora),
       h('div', { class: 'row' }, field('Steps', 'steps', 'number'), field('Width', 'width', 'number', { step: 16 }), field('Height', 'height', 'number', { step: 16 }), field('Seconds', 'seconds', 'number', { step: 0.5 })),
       h('div', { class: 'row' }, field('Sampler', 'sampler', 'text'), field('Scheduler', 'scheduler', 'text'),
         h('div', {}, h('label', {}, 'Reference size'), h('select', { onchange: (e) => (s.ref_size = e.target.value) }, ['match', 'max'].map((v) => h('option', { value: v, selected: v === s.ref_size }, v === 'match' ? 'match the video (fast)' : 'full (slower, closer likeness)'))))),
       h('div', { class: 'row', style: 'align-items:center' }, h('label', { style: 'margin:22px 0 0' }, h('input', { type: 'checkbox', checked: s.sparse, onchange: (e) => (s.sparse = e.target.checked) }), ' Sparse attention (faster on long clips)'), field('Sparseness (tau)', 'tau', 'number', { step: 0.05 })),
       h('div', { class: 'row', style: 'margin-top:14px' },
-        h('button', { class: 'btn main fit', onclick: guard(async () => { await api('POST', '/api/presets', { id: p.id, name: name.value, settings: s }); toast('Saved'); go('settings'); }) }, p.id ? 'Save' : 'Add preset'),
+        h('button', { class: 'btn main fit', onclick: guard(async () => { await api('POST', '/api/presets', { id: p.id, name: name.value, settings: { ...s, loras: s.loras.filter((l) => l.name) } }); toast('Saved'); go('settings'); }) }, p.id ? 'Save' : 'Add preset'),
         p.id ? h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!await ask('Delete this preset?')) return; await api('DELETE', '/api/presets/' + p.id); go('settings'); }) }, 'Delete') : null));
   };
-  const template = state.presets[0]?.settings || { checkpoint: models.checkpoints[0] || '', lora: '', lora_strength: 1, steps: 8, sampler: 'res_multistep', scheduler: 'simple', width: 768, height: 1024, seconds: 5, sparse: true, tau: 1.3, ref_size: 'match' };
+  const template = state.presets[0]?.settings || { checkpoint: models.checkpoints[0] || '', loras: [], steps: 8, sampler: 'res_multistep', scheduler: 'simple', width: 768, height: 1024, seconds: 5, sparse: true, tau: 1.3, ref_size: 'match' };
   view.append(head('Settings', 'Presets decide model, size, length and speed of a take.'), hint, ...state.presets.map(form), form({ id: 0, name: '', settings: template }));
 }
 

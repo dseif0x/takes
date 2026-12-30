@@ -11,6 +11,10 @@ html { -webkit-text-size-adjust:100%; }
 body { overflow-wrap:anywhere; }
 details.panel > summary > div { min-width:0; }
 select, input, textarea { max-width:100%; min-width:0; }
+/* one LoRA of a preset: file, strength, remove */
+.loras { display:grid; gap:8px; }
+.loras:not(:empty) { margin-bottom:8px; }
+.lora { display:grid; grid-template-columns:minmax(0,1fr) 84px auto; gap:8px; align-items:center; }
 select { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 body { margin:0; min-height:100vh; color:var(--text); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg);
   background-image:radial-gradient(900px 480px at 8% -10%, #ffb84d1c, transparent 70%), radial-gradient(800px 520px at 100% -5%, #7b5cff1a, transparent 70%); background-attachment:fixed; }

@@ -74,6 +74,19 @@ func TestGraph(t *testing.T) {
 	if v := g["lora"]["inputs"].(map[string]any)["strength_model"]; v != 1.0 {
 		t.Fatalf("lora strength %v", v)
 	}
+	two := *tk
+	two.Settings.Lora, two.Settings.Loras = "", []Lora{{"a", 0.5}, {"b", 0.8}}
+	g2 := c.Graph(&two, nil)
+	if in := g2["lora2"]["inputs"].(map[string]any); in["lora_name"] != "b" || in["strength_model"] != 0.8 || in["model"].([]any)[0] != "lora" {
+		t.Fatalf("second lora %v", in)
+	}
+	if m := g2["sparse"]["inputs"].(map[string]any)["model"].([]any); m[0] != "lora2" {
+		t.Fatalf("sparse takes %v", m)
+	}
+	old := Settings{Checkpoint: "ck", Lora: "l", LoraStrength: 0.5, Steps: 8, Seconds: 5, Width: 768, Height: 1040}
+	if err := old.Normalize(); err != nil || len(old.Loras) != 1 || old.Loras[0] != (Lora{"l", 0.5}) || old.Lora != "" {
+		t.Fatalf("old lora fields not carried over: %+v %v", old, err)
+	}
 	if m := g["sparse"]["inputs"].(map[string]any)["model"].([]any); m[0] != "lora" {
 		t.Errorf("sparse model %v", m)
 	}

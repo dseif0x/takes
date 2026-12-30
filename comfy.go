@@ -156,13 +156,13 @@ func (c *Comfy) Graph(t *Take, refs []Ref) map[string]node {
 	}
 	g["r2v"] = n("MiniMaxH3ReferenceToVideo", r2v)
 	model := link("unet", 0)
-	if s.Lora != "" {
-		strength := s.LoraStrength
-		if strength <= 0 {
-			strength = 1 // takes made before the setting existed
+	for i, l := range s.AllLoras() { // one after the other, each on top of the last
+		id := "lora"
+		if i > 0 {
+			id = fmt.Sprintf("lora%d", i+1)
 		}
-		g["lora"] = n("LoraLoaderModelOnly", map[string]any{"model": model, "lora_name": s.Lora, "strength_model": strength})
-		model = link("lora", 0)
+		g[id] = n("LoraLoaderModelOnly", map[string]any{"model": model, "lora_name": l.Name, "strength_model": l.Strength})
+		model = link(id, 0)
 	}
 	if s.Sparse {
 		g["sparse"] = n("BlockSparseAttention", map[string]any{"model": model, "selection": "sol-attn", "selection.tau": s.Tau, "start_percent": 0.2,
