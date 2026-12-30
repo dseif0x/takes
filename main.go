@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 //go:embed web
@@ -33,6 +34,36 @@ type App struct {
 	Worker *Worker
 	Data   string
 	Token  string // bearer token for /mcp; empty = open
+}
+
+// Models lists the model files ComfyUI has. The last list is kept on disk, so
+// the page does not have to wait for a sleeping ComfyUI to start; a list that
+// is known is returned at once and brought up to date behind the scenes when
+// ComfyUI happens to be awake.
+func (a *App) Models(ctx context.Context) (map[string][]string, error) {
+	file := filepath.Join(a.Data, "models.json")
+	fetch := func(ctx context.Context) (map[string][]string, error) {
+		m, err := a.Comfy.Models(ctx)
+		if err == nil {
+			if b, e := json.Marshal(m); e == nil {
+				os.WriteFile(file, b, 0o644)
+			}
+		}
+		return m, err
+	}
+	var known map[string][]string
+	if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &known) == nil && len(known["checkpoints"]) > 0 {
+		short, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if m, err := fetch(short); err == nil {
+			return m, nil
+		}
+		return known, nil
+	}
+	if err := a.Comfy.Wake(ctx); err != nil {
+		return nil, err
+	}
+	return fetch(ctx)
 }
 
 func env(k, def string) string {
@@ -122,10 +153,7 @@ func (a *App) Routes() http.Handler {
 		return map[string]any{"items": items, "presets": presets, "counts": counts}, err
 	})
 	api("GET /api/models", func(r *http.Request) (any, error) {
-		if err := a.Comfy.Wake(r.Context()); err != nil {
-			return nil, err
-		}
-		return a.Comfy.Models(r.Context())
+		return a.Models(r.Context())
 	})
 	api("POST /api/items", func(r *http.Request) (any, error) {
 		var it Item

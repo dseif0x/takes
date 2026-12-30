@@ -388,13 +388,24 @@ async function viewPlaybook(view) {
 // ---------- Settings ----------
 async function viewSettings(view) {
   await refresh();
-  const models = await api('GET', '/api/models').catch((e) => { toast(e.message, true); return { checkpoints: [], loras: [] }; });
+  // The page shows at once; the model list can take minutes when ComfyUI has to start first.
+  const picks = [];
+  const hint = h('div', { class: 'dim', style: 'margin:0 2px 12px' }, 'Loading the model list…');
+  api('GET', '/api/models').then((models) => {
+    for (const [sel, key] of picks) for (const m of models[key] || []) if (![...sel.options].some((o) => o.value === m)) sel.append(h('option', { value: m }, m));
+    hint.remove();
+  }).catch((e) => { hint.textContent = 'The model list could not be loaded: ' + e.message; });
+  const models = { checkpoints: [], loras: [] };
   const form = (p) => {
     const s = { lora_strength: 1, ...p.settings };
     if (!s.lora_strength) s.lora_strength = 1;
     const field = (label, key, type, extra) => h('div', {}, h('label', {}, label), h('input', { type, value: s[key], ...extra, oninput: (e) => (s[key] = type === 'number' ? +e.target.value : e.target.value) }));
-    const pick = (label, key, list, none) => h('div', {}, h('label', {}, label), h('select', { onchange: (e) => (s[key] = e.target.value) }, none && h('option', { value: '' }, none),
-      [...new Set([s[key], ...list].filter(Boolean))].map((m) => h('option', { value: m, selected: m === s[key] }, m))));
+    const pick = (label, key, list, none) => {
+      const sel = h('select', { onchange: (e) => (s[key] = e.target.value) }, none && h('option', { value: '' }, none),
+        [...new Set([s[key], ...list].filter(Boolean))].map((m) => h('option', { value: m, selected: m === s[key] }, m)));
+      picks.push([sel, key === 'lora' ? 'loras' : 'checkpoints']);
+      return h('div', {}, h('label', {}, label), sel);
+    };
     const name = h('input', { value: p.name, placeholder: 'Name of the new preset' });
     return h('details', { class: 'panel' }, h('summary', {}, p.id ? h('div', {}, h('b', {}, p.name), h('div', { class: 'dim' }, settingsText(s))) : h('b', {}, '+ New preset')), h('label', {}, 'Name'), name,
       pick('Checkpoint', 'checkpoint', models.checkpoints),
@@ -408,7 +419,7 @@ async function viewSettings(view) {
         p.id ? h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!await ask('Delete this preset?')) return; await api('DELETE', '/api/presets/' + p.id); go('settings'); }) }, 'Delete') : null));
   };
   const template = state.presets[0]?.settings || { checkpoint: models.checkpoints[0] || '', lora: '', lora_strength: 1, steps: 8, sampler: 'res_multistep', scheduler: 'simple', width: 768, height: 1024, seconds: 5, sparse: true, tau: 1.3, ref_size: 'match' };
-  view.append(head('Settings', 'Presets decide model, size, length and speed of a take.'), ...state.presets.map(form), form({ id: 0, name: '', settings: template }));
+  view.append(head('Settings', 'Presets decide model, size, length and speed of a take.'), hint, ...state.presets.map(form), form({ id: 0, name: '', settings: template }));
 }
 
 if (!route()) history.replaceState(null, '', '#/' + (tabs[localStorage.getItem('takes.tab')] ? localStorage.getItem('takes.tab') : 'create'));
