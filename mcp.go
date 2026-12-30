@@ -210,6 +210,18 @@ var tools = []tool{
 			a.removeRefs(files)
 			return map[string]bool{"ok": err == nil}, err
 		}},
+	{Name: "retry_take", Description: "Put a failed take back in the queue with everything as it was.",
+		InputSchema: obj(map[string]any{"id": map[string]any{"type": "integer"}}, "id"),
+		call: func(a *App, args json.RawMessage) (any, error) {
+			var p struct {
+				ID int64 `json:"id"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return nil, err
+			}
+			err := a.Retry(p.ID)
+			return map[string]bool{"ok": err == nil}, err
+		}},
 	{Name: "rework_take", Description: "Queue a reworked copy of a finished take: upscale (bigger, scale 1.5 or 2; re-makes the take with the same seed and adds a detail pass, so small details can shift; only from an original take), smooth (twice the frames, 48 fps), grade (a little more contrast and sharpness). The copy is a new take that remembers the original.",
 		InputSchema: obj(map[string]any{"id": map[string]any{"type": "integer"}, "upscale": map[string]any{"type": "boolean"}, "scale": map[string]any{"type": "number", "description": "1.5 (default) or 2"}, "smooth": map[string]any{"type": "boolean"}, "grade": map[string]any{"type": "boolean"}}, "id"),
 		call: func(a *App, args json.RawMessage) (any, error) {

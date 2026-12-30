@@ -77,6 +77,7 @@ type Post struct {
 	Scale   float64 `json:"scale,omitempty"` // 1.5 or 2
 	Smooth  bool    `json:"smooth"`          // twice the frames (48 fps)
 	Grade   bool    `json:"grade"`           // a little more contrast and sharpness
+	Note    string  `json:"note,omitempty"`  // what was changed along the way, e.g. a smaller size because the larger did not fit
 }
 
 func (p Post) Label() string {
@@ -496,6 +497,19 @@ func (s *Store) Finish(id int64, file string, seconds int, errText string) error
 		status = "failed"
 	}
 	_, err := s.db.Exec(`UPDATE takes SET status = ?, file = ?, seconds = ?, error = ?, finished = ? WHERE id = ?`, status, file, seconds, errText, now(), id)
+	return err
+}
+
+// Requeue puts a take back in the queue, as if it had never been started.
+// With a post it also replaces what is to be done to the clip.
+func (s *Store) Requeue(id int64, p *Post) error {
+	if p != nil {
+		b, _ := json.Marshal(p)
+		if _, err := s.db.Exec(`UPDATE takes SET post = ?, label = ? WHERE id = ?`, string(b), p.Label(), id); err != nil {
+			return err
+		}
+	}
+	_, err := s.db.Exec(`UPDATE takes SET status = 'queued', comfy_id = '', file = '', error = '', finished = '' WHERE id = ?`, id)
 	return err
 }
 

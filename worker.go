@@ -46,8 +46,22 @@ func (w *Worker) Run(ctx context.Context) {
 			return // the take stays queued/running and is picked up at the next start
 		}
 		errText := ""
+		if err != nil && outOfMemory(err) && t.Post != nil && t.Post.Upscale && t.Post.Scale != 1.5 {
+			// The larger size needs more working memory than the card has, and that
+			// cannot be moved to main memory. The smaller size is the next best thing.
+			p := *t.Post
+			p.Scale, p.Note = 1.5, "2× did not fit the graphics card at this length, made at 1.5× instead"
+			log.Printf("take %d: out of GPU memory at 2x, trying 1.5x", t.ID)
+			if err := w.Store.Requeue(t.ID, &p); err != nil {
+				log.Printf("take %d: %v", t.ID, err)
+			}
+			continue
+		}
 		if err != nil {
 			errText = err.Error()
+			if outOfMemory(err) {
+				errText = "The graphics card ran out of memory for this one. A shorter clip or a smaller size fits.\n\n" + errText
+			}
 			log.Printf("take %d failed: %v", t.ID, err)
 		} else {
 			log.Printf("take %d done in %s", t.ID, time.Since(start).Round(time.Second))
@@ -56,6 +70,12 @@ func (w *Worker) Run(ctx context.Context) {
 			log.Printf("take %d: %v", t.ID, err)
 		}
 	}
+}
+
+// outOfMemory says whether ComfyUI gave up because the graphics card was full.
+func outOfMemory(err error) bool {
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "out of memory") || strings.Contains(s, "outofmemory") || strings.Contains(s, "exceed allowed memory")
 }
 
 // stillName is the preview picture that belongs to a clip.

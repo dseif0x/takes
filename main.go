@@ -290,6 +290,20 @@ func (a *App) Routes() http.Handler {
 		json.NewDecoder(r.Body).Decode(&b)
 		return a.Again(id(r), b.Count)
 	})
+	api("POST /api/takes/{id}/retry", func(r *http.Request) (any, error) { return ok, a.Retry(id(r)) })
+	api("POST /api/takes/retry", func(r *http.Request) (any, error) {
+		failed, err := a.Store.Takes(TakeFilter{Status: "failed", Limit: 500})
+		if err != nil {
+			return nil, err
+		}
+		n := 0
+		for _, t := range failed {
+			if a.Retry(t.ID) == nil {
+				n++
+			}
+		}
+		return map[string]int{"retried": n}, nil
+	})
 	api("POST /api/takes/{id}/post", func(r *http.Request) (any, error) {
 		var p Post
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
@@ -533,6 +547,22 @@ func (a *App) PostProcess(id int64, p Post) (*Take, error) {
 
 // Again queues new takes of an existing one: same scene, cast and settings,
 // new seeds. The new takes remember the one they came from.
+// Retry puts a failed take back in the queue with everything as it was.
+func (a *App) Retry(id int64) error {
+	t, err := a.Store.Take(id)
+	if err != nil {
+		return err
+	}
+	if t.Status != "failed" {
+		return fmt.Errorf("only a failed take can be tried again")
+	}
+	if err := a.Store.Requeue(id, nil); err != nil {
+		return err
+	}
+	a.Worker.Kick()
+	return nil
+}
+
 func (a *App) Again(id int64, count int) ([]Take, error) {
 	t, err := a.Store.Take(id)
 	if err != nil {

@@ -292,3 +292,81 @@ func TestMCP(t *testing.T) {
 		t.Errorf("reference files left behind: %v", left)
 	}
 }
+
+// A bigger version that does not fit the graphics card is made one size
+// smaller instead of failing, and a failed take can be put back in the queue.
+func TestOutOfMemory(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "takes"), 0o755)
+	store, err := OpenStore(filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := true // the card is too small for anything bigger
+	mux := http.NewServeMux()
+	mux.HandleFunc("/system_stats", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) })
+	mux.HandleFunc("/prompt", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Prompt map[string]node `json:"prompt"`
+		}
+		json.NewDecoder(r.Body).Decode(&b)
+		if up := b.Prompt["up"]; up != nil && (up["inputs"].(map[string]any)["width"] == 1536.0 || full) {
+			w.Write([]byte(`{"prompt_id":"oom"}`))
+			return
+		}
+		w.Write([]byte(`{"prompt_id":"fine"}`))
+	})
+	mux.HandleFunc("/history/oom", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"oom":{"status":{"status_str":"error","messages":[["execution_error",{"node_type":"SamplerCustomAdvanced","exception_message":"Allocation on device 0 would exceed allowed memory. (out of memory)"}]]},"outputs":{}}}`))
+	})
+	mux.HandleFunc("/history/fine", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"fine":{"status":{"status_str":"success"},"outputs":{"save":{"images":[{"filename":"x.mp4","subfolder":"takes","type":"output"}]}}}}`))
+	})
+	mux.HandleFunc("/view", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("video")) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	comfy := &Comfy{URL: srv.URL}
+	app := &App{Store: store, Comfy: comfy, Data: dir}
+	app.Worker = &Worker{Store: store, Comfy: comfy, Data: dir}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go app.Worker.Run(ctx)
+	wait := func(id int64) *Take {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			tk, err := store.Take(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tk.Status == "done" || tk.Status == "failed" {
+				return tk
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("take %d still %s", id, tk.Status)
+			}
+		}
+	}
+	set := Settings{Checkpoint: "ck", Steps: 8, Sampler: "s", Scheduler: "simple", Width: 768, Height: 1040, Seconds: 10}
+	big := &Take{Batch: "b", Scene: "s", Prompt: "p", Settings: set, Seed: 1, Post: &Post{Upscale: true, Scale: 2}}
+	big.Label = big.Post.Label()
+	if err := store.AddTake(big); err != nil {
+		t.Fatal(err)
+	}
+	app.Worker.Kick()
+	// both sizes are too big: it fails, having tried the smaller one, and says why
+	tk := wait(big.ID)
+	if tk.Status != "failed" || tk.Post.Scale != 1.5 || !strings.Contains(tk.Error, "ran out of memory") {
+		t.Fatalf("too big for the card: %+v post %+v", tk, tk.Post)
+	}
+	// with room for 1.5x a retry gets through, and the take says what happened
+	full = false
+	if err := app.Retry(big.ID); err != nil {
+		t.Fatal(err)
+	}
+	tk = wait(big.ID)
+	if tk.Status != "done" || tk.Label != "1.5× size" || tk.Post.Note == "" || tk.Error != "" {
+		t.Fatalf("after the retry: %+v post %+v", tk, tk.Post)
+	}
+	if err := app.Retry(big.ID); err == nil {
+		t.Error("a finished take must not be retried")
+	}
+}

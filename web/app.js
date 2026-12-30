@@ -208,7 +208,7 @@ async function viewLibrary(view, id) {
   if (filter.item && !item(filter.item)) filter.item = 0;
   const grid = h('div', { class: 'grid' });
   const more = h('div', { style: 'margin-top:16px' });
-  const total = h('span', {});
+  const total = h('span', {}), retryAll = h('div', { style: 'margin:0 0 12px' });
   let count = 0;
   const load = guard(async (reset) => {
     if (reset) { count = 0; saveFilter(); }
@@ -234,9 +234,10 @@ async function viewLibrary(view, id) {
       h('select', { onchange: (e) => { filter.item = +e.target.value; load(true); } }, h('option', { value: 0 }, 'With anyone'),
         Object.entries(kinds).map(([k, label]) => h('optgroup', { label }, byKind(k).map((i) => h('option', { value: i.id, selected: i.id === filter.item }, i.name))))),
       chips),
-    grid, more);
+    retryAll, grid, more);
   await load(true);
   const c = state.counts; total.textContent = `${c.done || 0} finished${c.failed ? `, ${c.failed} failed` : ''}`;
+  if (c.failed) retryAll.replaceChildren(h('button', { class: 'btn small', onclick: guard(async () => { const r = await api('POST', '/api/takes/retry'); toast(`${r.retried} back in the queue`); render(); }) }, `Try the ${c.failed} failed ${c.failed === 1 ? 'take' : 'takes'} again`));
   pollTimer = setInterval(() => { if (state.counts.running || state.counts.queued) load(true); }, 8000);
 }
 async function viewTake(view, id) {
@@ -273,12 +274,14 @@ async function viewTake(view, id) {
         h('div', { class: 'actions' },
           h('button', { class: 'btn' + (t.rating > 0 ? ' on' : ''), onclick: rate(1) }, icon('star'), 'Keeper'),
           h('button', { class: 'btn' + (t.rating < 0 ? ' on no' : ''), onclick: rate(-1) }, icon('x'), 'Reject'),
-          t.file && h('a', { class: 'btn', href: `/media/takes/${t.file}`, download: t.file }, icon('down'), 'Save')),
+          t.file && h('a', { class: 'btn', href: `/media/takes/${t.file}`, download: t.file }, icon('down'), 'Save'),
+          t.status === 'failed' && h('button', { class: 'btn main', onclick: guard(async () => { await api('POST', `/api/takes/${id}/retry`); toast('Back in the queue'); render(); }) }, 'Try again')),
         h('div', { class: 'row', style: 'margin-top:10px' }, note, h('button', { class: 'btn fit', onclick: guard(async () => { await api('POST', `/api/takes/${id}/rate`, { rating: t.rating, note: note.value }); toast('Saved'); }) }, 'Save note'))),
       h('div', {},
         h('div', { class: 'head', style: 'margin-bottom:10px' }, h('h2', {}, `Take #${t.id}`), h('div', { class: 'dim' }, t.people || 'no cast')),
         h('div', { class: 'facts' }, postTags(t.post).map((x) => h('span', { class: 'tag hot' }, x)), t.quiet && h('span', { class: 'tag' }, 'no talking'),
           h('span', { class: 'tag' }, t.created.replace('T', ' ').slice(0, 16) + ' UTC'), t.gen_seconds && h('span', { class: 'tag' }, 'made in ' + minutes(t.gen_seconds)), h('span', { class: 'tag' }, 'seed ' + t.seed)),
+        post.note && h('div', { class: 'dim', style: 'margin-top:8px' }, post.note[0].toUpperCase() + post.note.slice(1) + '.'),
         t.parent ? h('div', { class: 'dim', style: 'margin-top:8px' }, 'A reworked version of ', link(`take #${t.parent}`, () => go('library', t.parent)), '.') : null,
         done && h('div', { class: 'panel', style: 'margin-top:16px' }, h('h3', {}, 'Rework'), tools,
           h('div', { class: 'row', style: 'align-items:center' }, start, h('div', { class: 'dim', style: 'flex:3 1 200px; margin-top:10px' }, 'Makes a new take next to this one. A bigger size makes the take again with the same seed and adds a detail pass: much sharper, small details can shift, and it takes a few minutes longer than the take itself.'))),
