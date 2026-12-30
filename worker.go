@@ -14,6 +14,7 @@ type Worker struct {
 	Store *Store
 	Comfy *Comfy
 	Data  string
+	Clean *Cleaner // may be nil
 	kick  chan struct{}
 }
 
@@ -159,6 +160,9 @@ func (w *Worker) make(ctx context.Context, t *Take) (string, error) {
 			if err := w.Comfy.Fetch(ctx, r.Still, r.StillDir, filepath.Join(w.Data, "takes", stillName(file))); err != nil {
 				log.Printf("take %d: still: %v", t.ID, err)
 			}
+		}
+		if w.Clean != nil {
+			w.Clean.Made(t.ID) // we have the clip now; ComfyUI's copy would only take up space
 		}
 		return file, nil
 	}

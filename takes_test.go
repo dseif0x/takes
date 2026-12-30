@@ -398,17 +398,28 @@ func TestCleaner(t *testing.T) {
 	if !has("out/takes/take_000010_00001_.mp4") || !has("out/takes/take_000002_00001_.mp4") {
 		t.Error("deleting take 1 took files of other takes")
 	}
-	c.Sync(map[int64]bool{2: true, 10: true}) // take 3 was deleted earlier, voice 9 too
+	put("out/takes/take_000004_00001_.mp4") // take 4 exists, but its clip never reached us: ComfyUI's is the only one
+	c.Sync(map[int64]bool{2: false, 4: false, 10: true})
+	if !has("out/takes/take_000004_00001_.mp4") {
+		t.Error("the only copy of a clip was removed")
+	} // take 2 is finished, 10 is being made; take 3 was deleted earlier, voice 9 too
+	if has("out/takes/take_000002_00001_.mp4") {
+		t.Error("ComfyUI's copy of a finished take is still there")
+	}
 	for _, n := range []string{"media/takes/take_000003.mp4", "out/takes/take_000003_00001_.mp4", "out/takes/still_000003_00001_.png", "in/takes/take_000003.mp4", "in/takes/voice_9_ffee00.wav"} {
 		if has(n) {
 			t.Errorf("%s survived the sync", n)
 		}
 	}
-	for _, n := range []string{"media/takes/take_000002.mp4", "media/refs/character_1_abc123.png", "out/takes/take_000002_00001_.mp4", "out/takes/take_000010_00001_.mp4",
+	for _, n := range []string{"media/takes/take_000002.mp4", "media/refs/character_1_abc123.png", "out/takes/take_000010_00001_.mp4",
 		"out/takes/my_own_render.mp4", "out/ComfyUI_00001_.png", "out/other/take_000003_00001_.mp4", "in/takes/character_1_abc123.png", "in/takes/src.mp4", "in/example.png"} {
 		if !has(n) {
 			t.Errorf("%s must not be removed", n)
 		}
+	}
+	put("out/takes/take_000010_00002_.mp4", "out/takes/take_000011_00001_.mp4")
+	if c.Made(10); has("out/takes/take_000010_00001_.mp4") || has("out/takes/take_000010_00002_.mp4") || !has("out/takes/take_000011_00001_.mp4") || !has("media/takes/take_000002.mp4") {
+		t.Error("after fetching take 10 only ComfyUI's copies of take 10 should go")
 	}
 	c.Refs([]string{"character_1_abc123.png"})
 	if has("media/refs/character_1_abc123.png") || has("in/takes/character_1_abc123.png") {

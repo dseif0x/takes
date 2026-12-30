@@ -41,7 +41,7 @@ docker run -p 8080:8080 -v takes:/data -e COMFY_URL=http://comfyui:8188 ghcr.io/
 | `COMFY_WAKE_URL` | | Fetched before work and once a minute during it. For ComfyUI that is scaled to zero, e.g. Sablier's blocking strategy. |
 | `DATA_DIR` | `/data` | The database |
 | `MEDIA_DIR` | `DATA_DIR` | Reference files and clips (may be a slower, larger disk) |
-| `COMFY_OUTPUT_DIR` | | ComfyUI's output folder, if mounted: its copies of a take's clip are removed when the take is deleted |
+| `COMFY_OUTPUT_DIR` | | ComfyUI's output folder, if mounted: its copy of a clip is removed once takes has fetched it, so each clip is stored once |
 | `COMFY_INPUT_DIR` | | ComfyUI's input folder, if mounted: its copies of references and source clips are removed likewise |
 | `MCP_TOKEN` | | Bearer token `/mcp` asks for; empty leaves it open |
 | `H3_TEXT_ENCODER`, `H3_VIDEO_VAE`, `H3_AUDIO_VAE` | the official file names | |

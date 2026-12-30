@@ -100,9 +100,9 @@ func main() {
 	if ids, err := store.TakeIDs(); err != nil {
 		log.Printf("sync: %v", err)
 	} else {
-		go app.Clean.Sync(ids) // files of takes deleted earlier
+		go app.Clean.Sync(ids) // what earlier deletes and takes left behind
 	}
-	app.Worker = &Worker{Store: store, Comfy: comfy, Data: media}
+	app.Worker = &Worker{Store: store, Comfy: comfy, Data: media, Clean: app.Clean}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go app.Worker.Run(ctx)

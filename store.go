@@ -522,9 +522,9 @@ func (s *Store) Rate(id int64, rating int, note *string) error {
 	return err
 }
 
-// TakeIDs is the set of takes that exist.
+// TakeIDs lists the takes that exist, with whether each is still waiting or being made.
 func (s *Store) TakeIDs() (map[int64]bool, error) {
-	rows, err := s.db.Query(`SELECT id FROM takes`)
+	rows, err := s.db.Query(`SELECT id, status IN ('queued','running') FROM takes`)
 	if err != nil {
 		return nil, err
 	}
@@ -532,10 +532,11 @@ func (s *Store) TakeIDs() (map[int64]bool, error) {
 	ids := map[int64]bool{}
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var busy bool
+		if err := rows.Scan(&id, &busy); err != nil {
 			return nil, err
 		}
-		ids[id] = true
+		ids[id] = busy
 	}
 	return ids, rows.Err()
 }
