@@ -122,7 +122,8 @@ type Take struct {
 	Scene    string   `json:"scene"`
 	Prompt   string   `json:"prompt"`
 	Cast     []Role   `json:"cast"`
-	People   string   `json:"people"` // names, for display and search
+	Quiet    bool     `json:"quiet,omitempty"` // nobody speaks: no voices attached, and the prompt says so
+	People   string   `json:"people"`          // names, for display and search
 	Settings Settings `json:"settings"`
 	Post     *Post    `json:"post,omitempty"`
 	Seed     int64    `json:"seed"`
@@ -161,6 +162,7 @@ func OpenStore(path string) (*Store, error) {
 	}
 	// Added after the first release; fails harmlessly when it is there.
 	db.Exec(`ALTER TABLE takes ADD COLUMN post TEXT NOT NULL DEFAULT ''`)
+	db.Exec(`ALTER TABLE takes ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0`)
 	s := &Store{db}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM presets`).Scan(&n); err != nil {
@@ -367,13 +369,13 @@ func (s *Store) DeleteNote(id int64) error {
 	return err
 }
 
-const takeCols = `id, batch, parent, compare, label, status, scene, prompt, roles, people, settings, seed, comfy_id, file, seconds, rating, note, error, created, finished, post`
+const takeCols = `id, batch, parent, compare, label, status, scene, prompt, roles, people, settings, seed, comfy_id, file, seconds, rating, note, error, created, finished, post, quiet`
 
 func scanTake(sc interface{ Scan(...any) error }) (*Take, error) {
 	var t Take
 	var cast, set, post string
 	if err := sc.Scan(&t.ID, &t.Batch, &t.Parent, &t.Compare, &t.Label, &t.Status, &t.Scene, &t.Prompt, &cast, &t.People, &set, &t.Seed,
-		&t.ComfyID, &t.File, &t.Seconds, &t.Rating, &t.Note, &t.Error, &t.Created, &t.Finished, &post); err != nil {
+		&t.ComfyID, &t.File, &t.Seconds, &t.Rating, &t.Note, &t.Error, &t.Created, &t.Finished, &post, &t.Quiet); err != nil {
 		return nil, err
 	}
 	if post != "" {
@@ -400,8 +402,8 @@ func (s *Store) AddTake(t *Take) error {
 		b, _ := json.Marshal(t.Post)
 		post = string(b)
 	}
-	r, err := s.db.Exec(`INSERT INTO takes (batch, parent, compare, label, status, scene, prompt, roles, people, settings, seed, created, post) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.Batch, t.Parent, t.Compare, t.Label, t.Status, t.Scene, t.Prompt, string(cast), t.People, string(set), t.Seed, t.Created, post)
+	r, err := s.db.Exec(`INSERT INTO takes (batch, parent, compare, label, status, scene, prompt, roles, people, settings, seed, created, post, quiet) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.Batch, t.Parent, t.Compare, t.Label, t.Status, t.Scene, t.Prompt, string(cast), t.People, string(set), t.Seed, t.Created, post, t.Quiet)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,8 @@ html { -webkit-text-size-adjust:100%; }
 body { overflow-wrap:anywhere; }
 details.panel > summary > div { min-width:0; }
 select, input, textarea { max-width:100%; min-width:0; }
+label.check { display:flex; gap:9px; align-items:flex-start; margin:12px 0 0; cursor:pointer; text-transform:none; letter-spacing:0; font-size:14px; color:var(--text); }
+label.check input { flex:0 0 auto; margin-top:3px; }
 /* one LoRA of a preset: file, strength, remove */
 .loras { display:grid; gap:8px; }
 .loras:not(:empty) { margin-bottom:8px; }

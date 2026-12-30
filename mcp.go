@@ -93,6 +93,8 @@ var castSchema = map[string]any{"type": "array", "description": "The people in t
 	"voice":     map[string]any{"type": "integer", "description": "voice id (optional)"},
 }, "character")}
 
+var quietSchema = map[string]any{"type": "boolean", "description": "true = nobody speaks: voices are left out and the prompt says there is no dialogue, only the sounds of the place"}
+
 var tools = []tool{
 	{Name: "list_cast", Description: "List the characters, outfits and voices with their ids and descriptions, and the settings presets.",
 		InputSchema: obj(map[string]any{}),
@@ -239,13 +241,13 @@ var tools = []tool{
 			return map[string]int64{"id": id}, err
 		}},
 	{Name: "preview_prompt", Description: "Show the full prompt a scene and cast would produce, without queueing anything.",
-		InputSchema: obj(map[string]any{"scene": map[string]any{"type": "string"}, "cast": castSchema}, "scene"),
+		InputSchema: obj(map[string]any{"scene": map[string]any{"type": "string"}, "cast": castSchema, "quiet": quietSchema}, "scene"),
 		call: func(a *App, args json.RawMessage) (any, error) {
 			var o Order
 			if err := json.Unmarshal(args, &o); err != nil {
 				return nil, err
 			}
-			b, err := BuildPrompt(o.Scene, o.Cast, a.Store.Item)
+			b, err := BuildPrompt(o.Scene, o.Cast, o.Quiet, a.Store.Item)
 			if err != nil {
 				return nil, err
 			}
@@ -255,6 +257,7 @@ var tools = []tool{
 		InputSchema: obj(map[string]any{
 			"scene":   map[string]any{"type": "string", "description": "What happens, second by second: place, camera, actions, spoken lines, sounds"},
 			"cast":    castSchema,
+			"quiet":   quietSchema,
 			"preset":  map[string]any{"type": "integer", "description": "settings preset id (default: the first)"},
 			"count":   map[string]any{"type": "integer", "description": "number of takes with different seeds (default 1)"},
 			"seed":    map[string]any{"type": "integer", "description": "fixed seed (default: random)"},

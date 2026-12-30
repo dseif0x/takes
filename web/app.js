@@ -66,7 +66,7 @@ function icon(name) {
 }
 
 const state = { items: [], presets: [], counts: {} };
-const draft = JSON.parse(localStorage.getItem('takes.draft') || 'null') || { scene: '', cast: [], preset: 0, count: 4, compare: 0, seed: '' };
+const draft = JSON.parse(localStorage.getItem('takes.draft') || 'null') || { scene: '', cast: [], quiet: false, preset: 0, count: 4, compare: 0, seed: '' };
 const saveDraft = () => localStorage.setItem('takes.draft', JSON.stringify(draft));
 const filter = Object.assign({ q: '', item: 0, show: '' }, JSON.parse(localStorage.getItem('takes.filter') || 'null'));
 const saveFilter = () => localStorage.setItem('takes.filter', JSON.stringify(filter));
@@ -141,9 +141,9 @@ async function viewCreate(view) {
     saveDraft(); clearTimeout(buildTimer);
     buildTimer = setTimeout(async () => {
       try {
-        const b = await api('POST', '/api/build', { scene: draft.scene, cast: draft.cast });
+        const b = await api('POST', '/api/build', { scene: draft.scene, cast: draft.cast, quiet: !!draft.quiet });
         preview.textContent = b.prompt; info.className = 'dim';
-        info.textContent = `${b.pictures} of 9 pictures and ${b.audios} of 3 audio clips go along`;
+        info.textContent = draft.quiet ? `${b.pictures} of 9 pictures go along, no voices` : `${b.pictures} of 9 pictures and ${b.audios} of 3 audio clips go along`;
       } catch (e) { info.className = 'err'; info.textContent = e.message; }
     }, 250);
   };
@@ -153,7 +153,7 @@ async function viewCreate(view) {
       h('div', { class: 'picks' },
         h('div', {}, h('label', {}, 'Character'), select('character', r.character, (v) => { r.character = v; drawCast(); rebuild(); })),
         h('div', {}, h('label', {}, 'Outfit'), select('outfit', r.outfit, (v) => { r.outfit = v; rebuild(); }, 'as in the pictures')),
-        h('div', {}, h('label', {}, 'Voice'), select('voice', r.voice, (v) => { r.voice = v; rebuild(); }, 'model chooses'))),
+        draft.quiet ? null : h('div', {}, h('label', {}, 'Voice'), select('voice', r.voice, (v) => { r.voice = v; rebuild(); }, 'model chooses'))),
       h('button', { class: 'btn bad x', title: 'Remove', onclick: () => { draft.cast.splice(i, 1); drawCast(); rebuild(); } }, icon('x')))));
   };
   draft.cast = draft.cast.filter((r) => item(r.character));
@@ -173,7 +173,8 @@ async function viewCreate(view) {
             ? h('button', { class: 'btn small', onclick: () => { draft.cast.push({ character: byKind('character')[0].id, outfit: 0, voice: 0 }); drawCast(); rebuild(); } }, icon('create'), 'Add a person')
             : h('div', { class: 'dim' }, 'No characters yet. Reference pictures and voices are uploaded under ', link('Cast', () => go('cast')), '. A scene also works without references.')),
         h('div', { class: 'panel' }, h('h3', {}, 'The scene'),
-          h('textarea', { value: draft.scene, placeholder: 'Where it is, who holds the camera, what happens second by second, what is said, what it sounds like.', oninput: (e) => { draft.scene = e.target.value; rebuild(); } }))),
+          h('textarea', { value: draft.scene, placeholder: 'Where it is, who holds the camera, what happens second by second, what is said, what it sounds like.', oninput: (e) => { draft.scene = e.target.value; rebuild(); } }),
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!draft.quiet, onchange: (e) => { draft.quiet = e.target.checked; drawCast(); rebuild(); } }), h('span', {}, h('b', {}, 'No talking'), h('span', { class: 'dim' }, ' · nobody speaks, only the sounds of the place'))))),
       h('div', { class: 'side' },
         h('div', { class: 'panel' }, h('h3', {}, 'Prompt as the model gets it'), preview, info),
         h('div', { class: 'panel' }, h('h3', {}, 'How to make it'),
@@ -183,7 +184,7 @@ async function viewCreate(view) {
             h('label', {}, 'Also make every take with (same seeds, to compare)'), h('select', { onchange: (e) => { draft.compare = +e.target.value; saveDraft(); } }, presetOptions(draft.compare, 'nothing else')),
             h('label', {}, 'Seed (empty = random)'), h('input', { type: 'number', value: draft.seed, oninput: (e) => { draft.seed = e.target.value; saveDraft(); } })),
           h('button', { class: 'btn main big', style: 'margin-top:16px', onclick: guard(async () => {
-            const made = await api('POST', '/api/takes', { scene: draft.scene, cast: draft.cast, preset: draft.preset, count: draft.count || 1,
+            const made = await api('POST', '/api/takes', { scene: draft.scene, cast: draft.cast, quiet: !!draft.quiet, preset: draft.preset, count: draft.count || 1,
               seed: draft.seed ? +draft.seed : 0, compare: draft.compare && draft.compare !== draft.preset ? [draft.compare] : [] });
             toast(`${made.length} take${made.length === 1 ? '' : 's'} queued`); go('library');
           }) }, icon('film'), 'Queue takes')))));
@@ -240,7 +241,7 @@ async function viewLibrary(view, id) {
 }
 async function viewTake(view, id) {
   const t = await api('GET', '/api/takes/' + id);
-  const names = (r) => [item(r.character)?.name || 'deleted character', r.outfit && ('wearing ' + (item(r.outfit)?.name || 'a deleted outfit')), r.voice && ('voice ' + (item(r.voice)?.name || 'deleted'))].filter(Boolean).join(', ');
+  const names = (r) => [item(r.character)?.name || 'deleted character', r.outfit && ('wearing ' + (item(r.outfit)?.name || 'a deleted outfit')), !t.quiet && r.voice && ('voice ' + (item(r.voice)?.name || 'deleted'))].filter(Boolean).join(', ');
   const rate = (v) => guard(async () => { await api('POST', `/api/takes/${id}/rate`, { rating: t.rating === v ? 0 : v }); go('library', id); });
   const note = h('input', { value: t.note, placeholder: 'Note on this take' });
   const done = t.status === 'done', post = t.post || {};
@@ -276,7 +277,7 @@ async function viewTake(view, id) {
         h('div', { class: 'row', style: 'margin-top:10px' }, note, h('button', { class: 'btn fit', onclick: guard(async () => { await api('POST', `/api/takes/${id}/rate`, { rating: t.rating, note: note.value }); toast('Saved'); }) }, 'Save note'))),
       h('div', {},
         h('div', { class: 'head', style: 'margin-bottom:10px' }, h('h2', {}, `Take #${t.id}`), h('div', { class: 'dim' }, t.people || 'no cast')),
-        h('div', { class: 'facts' }, postTags(t.post).map((x) => h('span', { class: 'tag hot' }, x)),
+        h('div', { class: 'facts' }, postTags(t.post).map((x) => h('span', { class: 'tag hot' }, x)), t.quiet && h('span', { class: 'tag' }, 'no talking'),
           h('span', { class: 'tag' }, t.created.replace('T', ' ').slice(0, 16) + ' UTC'), t.gen_seconds && h('span', { class: 'tag' }, 'made in ' + minutes(t.gen_seconds)), h('span', { class: 'tag' }, 'seed ' + t.seed)),
         t.parent ? h('div', { class: 'dim', style: 'margin-top:8px' }, 'A reworked version of ', link(`take #${t.parent}`, () => go('library', t.parent)), '.') : null,
         done && h('div', { class: 'panel', style: 'margin-top:16px' }, h('h3', {}, 'Rework'), tools,
@@ -286,7 +287,7 @@ async function viewTake(view, id) {
         h('h3', {}, 'Prompt'), h('pre', { class: 'prompt' }, t.prompt),
         h('div', { class: 'row', style: 'margin-top:16px' },
           !t.post && h('button', { class: 'btn fit', onclick: guard(async () => { await api('POST', `/api/takes/${id}/again`, { count: 4 }); toast('4 more takes queued'); go('library'); }) }, '4 more takes of this'),
-          h('button', { class: 'btn fit', onclick: () => { Object.assign(draft, { scene: t.scene, cast: t.cast.map((r) => ({ character: r.character, outfit: r.outfit || 0, voice: r.voice || 0 })) }); saveDraft(); go('create'); } }, 'Change the scene'),
+          h('button', { class: 'btn fit', onclick: () => { Object.assign(draft, { scene: t.scene, quiet: !!t.quiet, cast: t.cast.map((r) => ({ character: r.character, outfit: r.outfit || 0, voice: r.voice || 0 })) }); saveDraft(); go('create'); } }, 'Change the scene'),
           h('button', { class: 'btn bad fit', onclick: guard(async () => { if (!await ask('Delete this take and its video?')) return; await api('DELETE', '/api/takes/' + id); go('library', 0, true); }) }, 'Delete')))));
   if (t.compare) {
     const r = await api('GET', '/api/takes?compare=' + encodeURIComponent(t.compare));

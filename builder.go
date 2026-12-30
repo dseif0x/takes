@@ -22,10 +22,14 @@ type Built struct {
 
 const maxPictures, maxAudios = 9, 3
 
+const quietLine = "Nobody speaks in this scene: no dialogue, no narration, no voice-over, no singing. The only sound is what the place and the actions make."
+
 // BuildPrompt puts the cast in front of the scene text. Every character,
 // outfit and voice is introduced with the reference files that show it
 // (<Picture n>, <Audio n>), numbered in the order they are attached.
-func BuildPrompt(scene string, cast []Role, item func(int64) (*Item, error)) (*Built, error) {
+// A quiet scene leaves the voices out and tells the model that nobody speaks;
+// without that line it tends to make people talk anyway.
+func BuildPrompt(scene string, cast []Role, quiet bool, item func(int64) (*Item, error)) (*Built, error) {
 	b := &Built{}
 	var lines, names []string
 	pic, aud := 0, 0
@@ -80,7 +84,7 @@ func BuildPrompt(scene string, cast []Role, item func(int64) (*Item, error)) (*B
 			}
 			lines = append(lines, line+".")
 		}
-		if r.Voice != 0 {
+		if r.Voice != 0 && !quiet {
 			v, err := item(r.Voice)
 			if err != nil {
 				return nil, err
@@ -93,6 +97,9 @@ func BuildPrompt(scene string, cast []Role, item func(int64) (*Item, error)) (*B
 				lines = append(lines, fmt.Sprintf("%s speaks with the voice in %s.", c.Name, tags))
 			}
 		}
+	}
+	if quiet {
+		lines = append(lines, quietLine)
 	}
 	b.People = strings.Join(names, ", ")
 	b.Prompt = strings.TrimSpace(strings.Join(lines, " ") + "\n\n" + strings.TrimSpace(scene))

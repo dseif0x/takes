@@ -40,7 +40,7 @@ func TestBuildPrompt(t *testing.T) {
 		Item{ID: 3, Kind: "voice", Name: "interview", Assets: []Asset{{Media: "audio", File: "v.wav"}}},
 		Item{ID: 4, Kind: "character", Name: "Jo", Assets: []Asset{{Media: "image", File: "d.png"}}},
 	)
-	b, err := BuildPrompt(" She waves. ", []Role{{Character: 1, Outfit: 2, Voice: 3}, {Character: 4}}, get)
+	b, err := BuildPrompt(" She waves. ", []Role{{Character: 1, Outfit: 2, Voice: 3}, {Character: 4}}, false, get)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,16 @@ func TestBuildPrompt(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		many.Assets = append(many.Assets, Asset{Media: "image", File: "x"})
 	}
-	if _, err := BuildPrompt("s", []Role{{Character: 9}}, items(many)); err == nil {
+	q, err := BuildPrompt("She waves.", []Role{{Character: 1, Outfit: 2, Voice: 3}}, true, get)
+	if err != nil || strings.Contains(q.Prompt, "<Audio") || !strings.Contains(q.Prompt, "Nobody speaks") || !strings.HasSuffix(q.Prompt, "She waves.") {
+		t.Fatalf("quiet prompt: %q %v", q.Prompt, err)
+	}
+	for _, r := range q.Refs {
+		if r.Media == "audio" {
+			t.Fatal("a quiet scene must not attach a voice")
+		}
+	}
+	if _, err := BuildPrompt("s", []Role{{Character: 9}}, false, items(many)); err == nil {
 		t.Error("ten pictures should be refused")
 	}
 }

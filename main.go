@@ -239,7 +239,7 @@ func (a *App) Routes() http.Handler {
 		if err := json.NewDecoder(r.Body).Decode(&o); err != nil {
 			return nil, err
 		}
-		b, err := BuildPrompt(o.Scene, o.Cast, a.Store.Item)
+		b, err := BuildPrompt(o.Scene, o.Cast, o.Quiet, a.Store.Item)
 		if err != nil {
 			return nil, err
 		}
@@ -387,6 +387,7 @@ func randSeed() int64 {
 type Order struct {
 	Scene    string    `json:"scene"`
 	Cast     []Role    `json:"cast"`
+	Quiet    bool      `json:"quiet,omitempty"` // nobody speaks
 	Preset   int64     `json:"preset,omitempty"`
 	Settings *Settings `json:"settings,omitempty"` // overrides the preset
 	Count    int       `json:"count"`
@@ -405,7 +406,7 @@ func (a *App) Order(o Order) ([]Take, error) {
 	if o.Count > 50 {
 		return nil, fmt.Errorf("at most 50 takes per order")
 	}
-	built, err := BuildPrompt(o.Scene, o.Cast, a.Store.Item)
+	built, err := BuildPrompt(o.Scene, o.Cast, o.Quiet, a.Store.Item)
 	if err != nil {
 		return nil, err
 	}
@@ -462,7 +463,7 @@ func (a *App) Order(o Order) ([]Take, error) {
 			compare = batch + "-" + strconv.Itoa(i)
 		}
 		for _, v := range variants {
-			t := Take{Batch: batch, Parent: o.Parent, Compare: compare, Label: v.label, Scene: o.Scene, Prompt: built.Prompt,
+			t := Take{Batch: batch, Parent: o.Parent, Compare: compare, Label: v.label, Scene: o.Scene, Quiet: o.Quiet, Prompt: built.Prompt,
 				Cast: o.Cast, People: built.People, Settings: v.s, Seed: seed}
 			if t.Cast == nil {
 				t.Cast = []Role{}
@@ -521,7 +522,7 @@ func (a *App) PostProcess(id int64, p Post) (*Take, error) {
 	if frames*w*h*12 > maxPostBytes {
 		return nil, fmt.Errorf("too large to rework in one go (%d frames at %d×%d); pick fewer steps", frames, w, h)
 	}
-	t := Take{Batch: randHex(4), Parent: src.ID, Label: p.Label(), Scene: src.Scene, Prompt: src.Prompt, Cast: src.Cast, People: src.People,
+	t := Take{Batch: randHex(4), Parent: src.ID, Label: p.Label(), Scene: src.Scene, Prompt: src.Prompt, Cast: src.Cast, Quiet: src.Quiet, People: src.People,
 		Settings: s, Seed: src.Seed, Post: &p}
 	if err := a.Store.AddTake(&t); err != nil {
 		return nil, err
@@ -541,5 +542,5 @@ func (a *App) Again(id int64, count int) ([]Take, error) {
 		return nil, fmt.Errorf("this is a reworked clip; make more takes from the original")
 	}
 	s := t.Settings
-	return a.Order(Order{Scene: t.Scene, Cast: t.Cast, Settings: &s, Count: count, Parent: t.ID})
+	return a.Order(Order{Scene: t.Scene, Cast: t.Cast, Quiet: t.Quiet, Settings: &s, Count: count, Parent: t.ID})
 }

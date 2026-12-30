@@ -88,7 +88,7 @@ func (w *Worker) make(ctx context.Context, t *Take) (string, error) {
 		}
 	}
 	if id == "" {
-		built, err := BuildPrompt(t.Scene, t.Cast, w.Store.Item)
+		built, err := BuildPrompt(t.Scene, t.Cast, t.Quiet, w.Store.Item)
 		if err != nil {
 			return "", err
 		}
